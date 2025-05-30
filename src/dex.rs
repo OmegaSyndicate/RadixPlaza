@@ -384,7 +384,7 @@ mod plazadex {
         ///   is not found in the lp token key-value store.
         pub fn get_lp_tokens(&self, base_token: ResourceAddress) -> (ResourceAddress, ResourceAddress) {
             let pair = self.address_to_pair.get(&base_token).expect("Token not listed");
-            *self.pair_to_lps.get(&pair).expect("Pair not found")
+            *self.pair_to_lps.get(&pair.address().into()).expect("Pair not found")
         }
 
         /// The `delist` function removes a listed token pair from the database, thereby preventing the DEX from
