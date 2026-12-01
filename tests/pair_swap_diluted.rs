@@ -1,23 +1,22 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(20000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
+        .mint_initial_supply(20000, &mut env)?.into();
 
     let config = PairConfig {
         k_in: dec!(14) / dec!(9),
@@ -47,7 +46,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 #[test]
 fn swaps_base_to_correct_amount() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,
@@ -72,7 +71,7 @@ fn swaps_base_to_correct_amount() -> Result<(), RuntimeError> {
 #[test]
 fn swaps_quote_to_correct_amount() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,

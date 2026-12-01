@@ -1,29 +1,28 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 const REF_CONFIG: PairConfig = PairConfig {
-    k_in: Decimal(I192::from_digits([400000000000000022, 0, 0])),
-    k_out: Decimal(I192::from_digits([1000000000000000000, 0, 0])),
-    fee: Decimal(I192::from_digits([3000000000000000, 0, 0])),
-    decay_factor: Decimal(I192::from_digits([951200000000000045, 0, 0])),
+    k_in: Decimal::from_attos(I192::from_digits([400000000000000022, 0, 0])),
+    k_out: Decimal::from_attos(I192::from_digits([1000000000000000000, 0, 0])),
+    fee: Decimal::from_attos(I192::from_digits([3000000000000000, 0, 0])),
+    decay_factor: Decimal::from_attos(I192::from_digits([951200000000000045, 0, 0])),
 };
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, PackageAddress, Bucket, Bucket, PairConfig) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, PackageAddress, Bucket, Bucket, PairConfig) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(20000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
+        .mint_initial_supply(20000, &mut env)?.into();
 
     Ok(func(env, package, base_bucket, quote_bucket, REF_CONFIG)?)
 }
@@ -50,7 +49,7 @@ fn deploys_healthy() -> Result<(), RuntimeError> {
         )?;
 
         let (config, state, base_address, quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -59,7 +58,7 @@ fn deploys_healthy() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(pair).expect("Error reading state");
+            ), _, _, _>(pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(config == REF_CONFIG, "Config error");
         assert!(state.p0 == dec!(1), "Price error");
@@ -68,6 +67,71 @@ fn deploys_healthy() -> Result<(), RuntimeError> {
         assert!(state.last_out_spot == dec!(1), "Last spot price error");        
         assert!(base_address == base_bucket.resource_address(&mut env)?, "base address error");
         assert!(quote_address == quote_bucket.resource_address(&mut env)?, "quote address error");
+
+        Ok(())
+    })
+}
+
+fn get_metadata(env: &mut DefaultTestEnvironment, address: GlobalAddress, key: &str) -> Option<MetadataValue> {
+    env.call_module_method_typed(
+        address,
+        AttachedModuleId::Metadata,
+        METADATA_GET_IDENT,
+        &MetadataGetInput { key: key.to_owned() },
+    ).expect("Metadata read failed")
+}
+
+#[test]
+fn sets_lp_metadata_and_owner() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env,
+        package: PackageAddress,
+        base_bucket: Bucket,
+        quote_bucket: Bucket,
+        config: PairConfig
+    | -> Result<(), RuntimeError> {
+        let pair = PlazaPair::instantiate_pair(
+            OwnerRole::None,
+            base_bucket.resource_address(&mut env)?,
+            quote_bucket.resource_address(&mut env)?,
+            config,
+            dec!(1),
+            package,
+            &mut env,
+        )?;
+
+        let (_, _, _, _, _, _, base_pool, quote_pool) =
+            env.with_component_state::<(
+                PairConfig,
+                PairState,
+                ResourceAddress,
+                ResourceAddress,
+                u8,
+                u8,
+                ComponentAddress,
+                ComponentAddress
+            ), _, _, _>(pair, |state, _| state.clone()).expect("Error reading state");
+
+        let icon = MetadataValue::Url(UncheckedUrl::of(
+            "https://defiplaza.net/assets/img/babylon/defiplaza-badge-dapp.png"
+        ));
+        for (pool, symbol) in [(base_pool, "BASELP"), (quote_pool, "QUOTELP")] {
+            let lp_address = match get_metadata(&mut env, pool.into(), "pool_unit") {
+                Some(MetadataValue::GlobalAddress(address)) => address,
+                other => panic!("Unexpected pool_unit metadata: {:?}", other),
+            };
+            assert_eq!(get_metadata(&mut env, lp_address, "symbol"), Some(MetadataValue::String(symbol.to_owned())));
+            assert_eq!(get_metadata(&mut env, lp_address, "icon_url"), Some(icon.clone()));
+
+            // Ownership must have moved to OwnerRole::None, so the metadata can no longer be changed
+            let result = env.call_module_method_typed::<_, _, ()>(
+                lp_address,
+                AttachedModuleId::Metadata,
+                METADATA_SET_IDENT,
+                &MetadataSetInput { key: "symbol".to_owned(), value: MetadataValue::String("HACK".to_owned()) },
+            );
+            assert!(result.is_err(), "LP metadata should not be settable after instantiation");
+        }
 
         Ok(())
     })
@@ -313,9 +377,9 @@ fn rejects_base_divisibility_lt_6() -> Result<(), RuntimeError> {
         quote_bucket: Bucket,
         config: PairConfig
     | {
-        let bad_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        let bad_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(5)
-        .mint_initial_supply(20000, &mut env)?;
+        .mint_initial_supply(20000, &mut env)?.into();
 
         let result = PlazaPair::instantiate_pair(
             OwnerRole::None,
@@ -349,9 +413,9 @@ fn rejects_quote_divisibility_lt_6() -> Result<(), RuntimeError> {
         _quote_bucket: Bucket,
         config: PairConfig
     | {
-        let bad_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        let bad_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(5)
-        .mint_initial_supply(20000, &mut env)?;
+        .mint_initial_supply(20000, &mut env)?.into();
 
         let result = PlazaPair::instantiate_pair(
             OwnerRole::None,

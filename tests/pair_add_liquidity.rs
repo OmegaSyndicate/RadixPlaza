@@ -1,23 +1,22 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::PairConfig;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50_000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(50_000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50_000, &mut env)?;
+        .mint_initial_supply(50_000, &mut env)?.into();
 
     let config = PairConfig {
         k_in: dec!("0.5"),
@@ -44,7 +43,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 #[test]
 fn initial_add_gives_correct_lp() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,
@@ -60,7 +59,7 @@ fn initial_add_gives_correct_lp() -> Result<(), RuntimeError> {
 #[test]
 fn second_add_goes_in_ratio() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,
@@ -78,7 +77,7 @@ fn second_add_goes_in_ratio() -> Result<(), RuntimeError> {
 #[test]
 fn correct_add_during_base_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,
@@ -103,7 +102,7 @@ fn correct_add_during_base_shortage() -> Result<(), RuntimeError> {
 #[test]
 fn correct_add_during_quote_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,

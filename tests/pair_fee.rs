@@ -1,23 +1,22 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(50000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50000, &mut env)?;
+        .mint_initial_supply(50000, &mut env)?.into();
 
     let config = PairConfig {
         k_in: dec!("0.5"),
@@ -47,7 +46,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 #[test]
 fn applies_fee_to_swap() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         _quote_bucket: Bucket,
@@ -57,7 +56,7 @@ fn applies_fee_to_swap() -> Result<(), RuntimeError> {
         assert!(output_amount == dec!(2450), "Incorrect output amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -66,7 +65,7 @@ fn applies_fee_to_swap() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::QuoteShortage, "Incorrect shortage detected");

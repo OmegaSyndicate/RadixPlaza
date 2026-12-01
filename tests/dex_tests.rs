@@ -1,6 +1,5 @@
-use defiplaza::dex::test_bindings::*;
+use defiplaza::dex::plazadex_test::*;
 use defiplaza::types::PairConfig;
-use scrypto::*;
 use scrypto_test::prelude::*;
 //use scrypto::prelude::ToRoleEntry;
 //use crate::node_modules::auth::RoleDefinition;
@@ -10,23 +9,23 @@ use scrypto_test::prelude::*;
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaDex, Bucket, Bucket, Bucket) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaDex, Bucket, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let a_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let a_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(10000, &mut env)?;
-    let b_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(10000, &mut env)?.into();
+    let b_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(10000, &mut env)?;
-    let dfp2_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(10000, &mut env)?.into();
+    let dfp2_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(10000, &mut env)?;
+        .mint_initial_supply(10000, &mut env)?.into();
 
-    let admin_badge = ResourceBuilder::new_fungible(OwnerRole::None)
-        .mint_initial_supply(1, &mut env)?;
+    let admin_badge: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
+        .mint_initial_supply(1, &mut env)?.into();
     let admin_address = admin_badge.resource_address(&mut env)?;
     let dfp2_address = dfp2_bucket.resource_address(&mut env)?; 
 
@@ -79,13 +78,13 @@ fn rejects_outright_recallable_tokens() -> Result<(), RuntimeError> {
             decay_factor: dec!("0.998"),
         };
 
-        let c_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        let c_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
             .divisibility(18)
             .recall_roles(recall_roles! {
                 recaller => rule!(require(dfp2_bucket.resource_address(&mut env)?));
                 recaller_updater => rule!(deny_all);
             })
-            .mint_initial_supply(10000, &mut env)?;
+            .mint_initial_supply(10000, &mut env)?.into();
 
         let result = dex.create_pair( 
             c_bucket.take(dec!(1000), &mut env)?,
@@ -117,13 +116,13 @@ fn rejects_potentially_recallable_tokens() -> Result<(), RuntimeError> {
             decay_factor: dec!("0.998"),
         };
 
-        let c_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        let c_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
             .divisibility(18)
             .recall_roles(recall_roles! {
                 recaller => rule!(deny_all);
                 recaller_updater => rule!(require(dfp2_bucket.resource_address(&mut env)?));
             })
-            .mint_initial_supply(10000, &mut env)?;
+            .mint_initial_supply(10000, &mut env)?.into();
 
         let result = dex.create_pair( 
             c_bucket.take(dec!(1000), &mut env)?,

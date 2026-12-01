@@ -1,23 +1,22 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaPair, Bucket, Bucket, Bucket, Bucket) -> Result<(), RuntimeError> 
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
+        .mint_initial_supply(50000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
-        .mint_initial_supply(50000, &mut env)?;
+        .mint_initial_supply(50000, &mut env)?.into();
 
     let config = PairConfig {
         k_in: dec!("0.5"),
@@ -47,7 +46,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 #[test]
 fn removes_part_of_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -63,7 +62,7 @@ fn removes_part_of_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> 
         assert!(secondary2.amount(&mut env)? == dec!(0), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -72,7 +71,7 @@ fn removes_part_of_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> 
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::Equilibrium, "Incorrect shortage detected");
@@ -86,7 +85,7 @@ fn removes_part_of_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> 
 #[test]
 fn removes_all_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -102,7 +101,7 @@ fn removes_all_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> {
         assert!(secondary2.amount(&mut env)? == dec!(0), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -111,7 +110,7 @@ fn removes_all_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::Equilibrium, "Incorrect shortage detected");
@@ -125,7 +124,7 @@ fn removes_all_liquidity_when_not_in_shortage() -> Result<(), RuntimeError> {
 #[test]
 fn removes_part_of_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -142,7 +141,7 @@ fn removes_part_of_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError
         assert!(secondary2.amount(&mut env)? == dec!(5_000), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -151,7 +150,7 @@ fn removes_part_of_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::QuoteShortage, "Incorrect shortage detected");
@@ -165,7 +164,7 @@ fn removes_part_of_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError
 #[test]
 fn removes_part_of_liquidity_when_in_base_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -183,7 +182,7 @@ fn removes_part_of_liquidity_when_in_base_shortage() -> Result<(), RuntimeError>
         assert!(secondary2.amount(&mut env)? == dec!(0), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -192,7 +191,7 @@ fn removes_part_of_liquidity_when_in_base_shortage() -> Result<(), RuntimeError>
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::BaseShortage, "Incorrect shortage detected");
@@ -206,7 +205,7 @@ fn removes_part_of_liquidity_when_in_base_shortage() -> Result<(), RuntimeError>
 #[test]
 fn removes_all_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -223,7 +222,7 @@ fn removes_all_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError> {
         assert!(secondary2.amount(&mut env)? == dec!(10000), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -232,7 +231,7 @@ fn removes_all_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::QuoteShortage, "Incorrect shortage detected");
@@ -246,7 +245,7 @@ fn removes_all_liquidity_when_in_quote_shortage() -> Result<(), RuntimeError> {
 #[test]
 fn removes_all_liquidity_when_in_base_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         quote_lp: Bucket,
@@ -264,7 +263,7 @@ fn removes_all_liquidity_when_in_base_shortage() -> Result<(), RuntimeError> {
         assert!(secondary2.amount(&mut env)? == dec!(0), "Incorrect secondary base amount");
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -273,7 +272,7 @@ fn removes_all_liquidity_when_in_base_shortage() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::BaseShortage, "Incorrect shortage detected");
@@ -287,7 +286,7 @@ fn removes_all_liquidity_when_in_base_shortage() -> Result<(), RuntimeError> {
 #[test]
 fn swaps_properly_after_emptied_in_quote_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         _base_lp: Bucket,
         quote_lp: Bucket,
@@ -299,7 +298,7 @@ fn swaps_properly_after_emptied_in_quote_shortage() -> Result<(), RuntimeError> 
         let (_output, _remainder) = pair.swap(quote_bucket.take(dec!(10000), &mut env)?, &mut env)?;
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -308,7 +307,7 @@ fn swaps_properly_after_emptied_in_quote_shortage() -> Result<(), RuntimeError> 
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::BaseShortage, "Incorrect shortage detected");
@@ -322,7 +321,7 @@ fn swaps_properly_after_emptied_in_quote_shortage() -> Result<(), RuntimeError> 
 #[test]
 fn swaps_properly_after_emptied_in_base_shortage() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment, 
+        mut env: DefaultTestEnvironment, 
         pair: &mut PlazaPair,
         base_lp: Bucket,
         _quote_lp: Bucket,
@@ -334,7 +333,7 @@ fn swaps_properly_after_emptied_in_base_shortage() -> Result<(), RuntimeError> {
         let (_output, _remainder) = pair.swap(base_bucket.take(dec!(10000), &mut env)?, &mut env)?;
 
         let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig,
                 PairState,
                 ResourceAddress,
@@ -343,7 +342,7 @@ fn swaps_properly_after_emptied_in_base_shortage() -> Result<(), RuntimeError> {
                 u8,
                 ComponentAddress,
                 ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");
         assert!(state.shortage == Shortage::QuoteShortage, "Incorrect shortage detected");

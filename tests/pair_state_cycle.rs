@@ -1,21 +1,20 @@
-use defiplaza::pair::test_bindings::*;
+use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
-use scrypto::*;
 use scrypto_test::prelude::*;
 
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
    where
-    F: FnOnce(TestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError>
+    F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError>
 {
-    let mut env = TestEnvironment::new();
-    let package = Package::compile_and_publish(this_package!(), &mut env)?;
+    let mut env = DefaultTestEnvironment::new();
+    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
 
-    let base_bucket = ResourceBuilder::new_fungible(OwnerRole::None)
+    let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
-    let quote_bucket = ResourceBuilder::new_fungible(OwnerRole::None)
+        .mint_initial_supply(20000, &mut env)?.into();
+    let quote_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
         .divisibility(18)
-        .mint_initial_supply(20000, &mut env)?;
+        .mint_initial_supply(20000, &mut env)?.into();
 
     let config = PairConfig {
         k_in: dec!("0.5"),
@@ -43,7 +42,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 #[test]
 fn full_state_cycle_with_exact_math() -> Result<(), RuntimeError> {
     publish_and_setup(|
-        mut env: TestEnvironment,
+        mut env: DefaultTestEnvironment,
         pair: &mut PlazaPair,
         base_bucket: Bucket,
         quote_bucket: Bucket,
@@ -69,10 +68,10 @@ fn full_state_cycle_with_exact_math() -> Result<(), RuntimeError> {
 
         // Verify final state: back to equilibrium with no accumulated errors
         let (_, state, _, _, _, _, _, _) =
-            env.read_component_state::<(
+            env.with_component_state::<(
                 PairConfig, PairState, ResourceAddress, ResourceAddress,
                 u8, u8, ComponentAddress, ComponentAddress
-            ), _>(*pair).expect("Error reading state");
+            ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "p0 should remain 1 after full cycle");
         assert!(state.shortage == Shortage::Equilibrium, "Should restore to Equilibrium");

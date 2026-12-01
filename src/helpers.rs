@@ -12,7 +12,7 @@ use crate::constants::*;
 /// The deposit operation will only take place if the `amount` is strictly positive.
 pub fn deposit_to_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucket, amount: Decimal) {
     if amount > ZERO {
-        pool.protected_deposit(bucket.take(amount));
+        pool.protected_deposit(bucket.take(amount).as_fungible());
     }
 }
 
@@ -28,7 +28,7 @@ pub fn deposit_to_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucket, 
 pub fn withdraw_from_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucket, amount: Decimal) {
     let address = bucket.resource_address();
     if amount > ZERO {
-        bucket.put(pool.protected_withdraw(address, amount, WithdrawStrategy::Rounded(RoundingMode::ToZero)));
+        bucket.put(pool.protected_withdraw(address, amount, WithdrawStrategy::Rounded(RoundingMode::ToZero)).into());
     }
 }
 

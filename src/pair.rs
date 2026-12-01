@@ -102,9 +102,15 @@ mod plazapair {
             assert!(base_divisibility >= 6, "Bad base divisibility");
             assert!(quote_divisibility >= 6, "Bad quote divisibility");
 
+            // The pools (and their LP tokens) are created with a temporary owner that only this package can satisfy,
+            // so the LP token metadata can be set below. Ownership is handed to `owner_role` right after.
+            let temp_owner_role = OwnerRole::Updatable(rule!(require(
+                NonFungibleGlobalId::package_of_direct_caller_badge(Runtime::package_address())
+            )));
+
             // Create pool for base liquidity providers
             let base_pool = Blueprint::<TwoResourcePool>::instantiate(
-                owner_role.clone(),
+                temp_owner_role.clone(),
                 access_rule.clone(),
                 (base_address, quote_address),
                 None,
@@ -112,11 +118,15 @@ mod plazapair {
 
             // Create pool for quote liquidity providers
             let quote_pool = Blueprint::<TwoResourcePool>::instantiate(
-                owner_role.clone(),
+                temp_owner_role,
                 access_rule,
                 (quote_address, base_address),
                 None,
             );
+
+            // Set LP token metadata and transfer ownership of pools and LP tokens to the actual owner
+            Self::finalize_pool(&base_pool, "BASELP", &owner_role);
+            Self::finalize_pool(&quote_pool, "QUOTELP", &owner_role);
 
             // Instantiate a PlazaPair component
             let now = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
@@ -202,19 +212,19 @@ mod plazapair {
 
                     // Ensure that an empty co-liquidity bucket is used
                     let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    pool.contribute((input_bucket, empty_bucket))
+                    pool.contribute((input_bucket.as_fungible(), empty_bucket.as_fungible()))
                 }
                 (false, false) => {
                     // Pool is not in shortage, co_liquidity not required
                     let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    pool.contribute((input_bucket, empty_bucket))
+                    pool.contribute((input_bucket.as_fungible(), empty_bucket.as_fungible()))
                 }
                 (false, true) => {
                     // Pool is currently in shortage. Need to add co_liquidity bucket
                     pool.contribute(
                         (
-                            input_bucket,
-                            co_liquidity_bucket.expect("In shortage: co-liquidity required.")
+                            input_bucket.as_fungible(),
+                            co_liquidity_bucket.expect("In shortage: co-liquidity required.").as_fungible()
                         )
                     )
                 }
@@ -224,7 +234,7 @@ mod plazapair {
             let lp_amount = lp_bucket.amount();
             Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount, lp_amount});
 
-            (lp_bucket, remainder)
+            (lp_bucket.into(), remainder.map(Into::into))
         }
 
         /// The function `remove_liquidity` is designed to process the withdrawal of liquidity from a specified
@@ -253,13 +263,13 @@ mod plazapair {
 
             // Retrieve liquidity and return to the caller
             let lp_amount = lp_bucket.amount();
-            let (main_bucket, other_bucket) = pool.redeem(lp_bucket);
+            let (main_bucket, other_bucket) = pool.redeem(lp_bucket.as_fungible());
 
             // Emit RemoveLiquidityEvent
             let (main_amount, other_amount) = (main_bucket.amount(), other_bucket.amount());
             Runtime::emit_event(RemoveLiquidityEvent{is_quote, main_amount, other_amount, lp_amount});
 
-            (main_bucket, other_bucket)
+            (main_bucket.into(), other_bucket.into())
         }
 
         /// Executes a token swap operation using the 'input_bucket', adjusting the state of the liquidity pair and 
@@ -379,8 +389,8 @@ mod plazapair {
 
             // Transfer the donation to the pool
             match donation_is_quote {
-                true => &self.quote_pool.protected_deposit(donation_bucket),
-                false => &self.base_pool.protected_deposit(donation_bucket),
+                true => &self.quote_pool.protected_deposit(donation_bucket.as_fungible()),
+                false => &self.base_pool.protected_deposit(donation_bucket.as_fungible()),
             };
         }
 
@@ -624,6 +634,40 @@ mod plazapair {
         /// * `quote_pool: Global<TwoResourcePool>` - Pool containing quote LP liquidity.
         pub fn get_pools(&self) -> (Global<TwoResourcePool>, Global<TwoResourcePool>) {
             (self.base_pool, self.quote_pool)
+        }
+
+        /// Sets the LP token metadata of a freshly instantiated pool and hands ownership of both the pool and its
+        /// LP token to `owner_role`. Requires the pool to still be owned by this package (see `instantiate_pair`).
+        ///
+        /// # Arguments
+        /// * `pool: &Global<TwoResourcePool>` - The pool whose LP token is to be configured.
+        /// * `symbol: &str` - Symbol for the LP token.
+        /// * `owner_role: &OwnerRole` - The final owner of the pool and its LP token.
+        fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
+            let lp_address: GlobalAddress = pool.get_metadata("pool_unit")
+                .expect("Invalid pool_unit metadata")
+                .expect("Missing pool_unit metadata");
+            let lp_manager = ResourceManager::from(
+                ResourceAddress::try_from(lp_address).expect("pool_unit is not a resource")
+            );
+            lp_manager.set_metadata("symbol", symbol.to_owned());
+            lp_manager.set_metadata("icon_url", Url::of(LP_ICON_URL));
+
+            // Replicate the semantics of `OwnerRole` on both the pool and the LP token. Locking requires the new owner
+            // rule to be satisfied, so `Fixed(rule)` needs `rule` present (e.g. the DEX's global caller badge).
+            // `None` is not locked (deny_all can never be satisfied), but an owner-updatable deny_all owner is
+            // equivalent: nobody can ever change it.
+            let (rule, locked) = match owner_role {
+                OwnerRole::None => (rule!(deny_all), false),
+                OwnerRole::Fixed(rule) => (rule.clone(), true),
+                OwnerRole::Updatable(rule) => (rule.clone(), false),
+            };
+            lp_manager.set_owner_role(rule.clone());
+            pool.set_owner_role(rule);
+            if locked {
+                lp_manager.lock_owner_role();
+                pool.lock_owner_role();
+            }
         }
 
         /// Determines the liquidity pool to be used and its affiliated target ratio based on the current pair state 
