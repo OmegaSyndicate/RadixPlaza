@@ -11,7 +11,7 @@
 //! `reserve_after * supply_before >= reserve_before * supply_after` (evaluated exactly).
 
 use defiplaza::pair::plazapair_test::*;
-use defiplaza::stables::stablepair_test::*;
+use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
@@ -114,14 +114,15 @@ impl AnyPair {
     }
 }
 
-/// Instantiates a pair with 1 BTC of base liquidity and 100k XRD of quote liquidity at p0 = 100k.
+/// Instantiates a pair with 1 BTC of base liquidity and 100k XRD of quote liquidity, at p0 = 100k for a PlazaPair
+/// (a PlazaStablePair is always at p0 = 1, which doesn't matter for the rounding being tested here).
 /// Returns the pair and the LP tokens of the initial LPs, which are the ones that must stay whole.
 fn instantiate(s: &mut Setup, stable: bool) -> Result<(AnyPair, Bucket, Bucket), RuntimeError> {
     let btc_address = s.btc.resource_address(&mut s.env)?;
     let xrd_address = s.xrd.resource_address(&mut s.env)?;
     let mut pair = if stable {
         AnyPair::Stable(PlazaStablePair::instantiate_pair(
-            OwnerRole::None, btc_address, xrd_address, CONFIG, dec!(100_000), s.package, &mut s.env,
+            OwnerRole::None, btc_address, xrd_address, CONFIG, s.package, &mut s.env,
         )?)
     } else {
         AnyPair::Plaza(PlazaPair::instantiate_pair(
