@@ -1,4 +1,5 @@
 use scrypto::prelude::*;
+use crate::types::PairConfig;
 
 #[derive(ScryptoSbor, ScryptoEvent)]
 pub struct AddLiquidityEvent {
@@ -21,3 +22,9 @@ pub struct SwapEvent {
     pub quote_amount: Decimal,
 }
 
+#[derive(ScryptoSbor, ScryptoEvent)]
+pub struct PairCreatedEvent {
+    pub base_address: ResourceAddress,
+    pub quote_address: ResourceAddress,
+    pub config: PairConfig,
+}

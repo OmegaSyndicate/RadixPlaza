@@ -1,5 +1,5 @@
 pub mod pair;
-pub mod stables;
+pub mod stablepair;
 pub mod types;
 pub mod curves;
 

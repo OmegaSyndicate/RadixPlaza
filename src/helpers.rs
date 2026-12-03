@@ -32,6 +32,50 @@ pub fn withdraw_from_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucke
     }
 }
 
+/// Sets the LP token metadata of a freshly instantiated pool and hands ownership of both the pool and its
+/// LP token to `owner_role`. Requires the pool to still be owned by this package (see `instantiate_pair` of
+/// either pair blueprint).
+///
+/// # Arguments
+/// * `pool: &Global<TwoResourcePool>` - The pool whose LP token is to be configured.
+/// * `symbol: &str` - Symbol for the LP token.
+/// * `owner_role: &OwnerRole` - The final owner of the pool and its LP token.
+pub fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
+    let lp_address: GlobalAddress = pool.get_metadata("pool_unit")
+        .expect("Invalid pool_unit metadata")
+        .expect("Missing pool_unit metadata");
+    let lp_manager = ResourceManager::from(
+        ResourceAddress::try_from(lp_address).expect("pool_unit is not a resource")
+    );
+    lp_manager.set_metadata("symbol", symbol.to_owned());
+    lp_manager.set_metadata("icon_url", Url::of(LP_ICON_URL));
+
+    // Replicate the semantics of `OwnerRole` on both the pool and the LP token. Locking requires the new owner
+    // rule to be satisfied, so `Fixed(rule)` needs `rule` present (e.g. a calling component's global caller badge).
+    // `None` is not locked (deny_all can never be satisfied), but an owner-updatable deny_all owner is
+    // equivalent: nobody can ever change it.
+    let (rule, locked) = match owner_role {
+        OwnerRole::None => (rule!(deny_all), false),
+        OwnerRole::Fixed(rule) => (rule.clone(), true),
+        OwnerRole::Updatable(rule) => (rule.clone(), false),
+    };
+    lp_manager.set_owner_role(rule.clone());
+    pool.set_owner_role(rule);
+    if locked {
+        lp_manager.lock_owner_role();
+        pool.lock_owner_role();
+    }
+}
+
+/// Reads the reserves of `pool` as `(primary, counter)`: the pool's own token at index 0 and the other token of the
+/// pair, held in place of primary tokens that were traded away, at index 1.
+pub fn pool_reserves(pool: &Global<TwoResourcePool>) -> (Decimal, Decimal) {
+    let reserves = pool.get_vault_amounts();
+    let primary = *reserves.get_index(0).map(|(_addr, amount)| amount).unwrap();
+    let counter = *reserves.get_index(1).map(|(_addr, amount)| amount).unwrap();
+    (primary, counter)
+}
+
 /// Contributes `buckets` to `pool` and guarantees that the contribution never dilutes the LPs already in it.
 ///
 /// The native `TwoResourcePool::contribute` computes the pool units to mint from the *unrounded* amount of the

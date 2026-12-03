@@ -125,8 +125,8 @@ mod plazapair {
             );
 
             // Set LP token metadata and transfer ownership of pools and LP tokens to the actual owner
-            Self::finalize_pool(&base_pool, "BASELP", &owner_role);
-            Self::finalize_pool(&quote_pool, "QUOTELP", &owner_role);
+            finalize_pool(&base_pool, "BASELP", &owner_role);
+            finalize_pool(&quote_pool, "QUOTELP", &owner_role);
 
             // Instantiate a PlazaPair component
             let now = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
@@ -633,40 +633,6 @@ mod plazapair {
         /// * `quote_pool: Global<TwoResourcePool>` - Pool containing quote LP liquidity.
         pub fn get_pools(&self) -> (Global<TwoResourcePool>, Global<TwoResourcePool>) {
             (self.base_pool, self.quote_pool)
-        }
-
-        /// Sets the LP token metadata of a freshly instantiated pool and hands ownership of both the pool and its
-        /// LP token to `owner_role`. Requires the pool to still be owned by this package (see `instantiate_pair`).
-        ///
-        /// # Arguments
-        /// * `pool: &Global<TwoResourcePool>` - The pool whose LP token is to be configured.
-        /// * `symbol: &str` - Symbol for the LP token.
-        /// * `owner_role: &OwnerRole` - The final owner of the pool and its LP token.
-        fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
-            let lp_address: GlobalAddress = pool.get_metadata("pool_unit")
-                .expect("Invalid pool_unit metadata")
-                .expect("Missing pool_unit metadata");
-            let lp_manager = ResourceManager::from(
-                ResourceAddress::try_from(lp_address).expect("pool_unit is not a resource")
-            );
-            lp_manager.set_metadata("symbol", symbol.to_owned());
-            lp_manager.set_metadata("icon_url", Url::of(LP_ICON_URL));
-
-            // Replicate the semantics of `OwnerRole` on both the pool and the LP token. Locking requires the new owner
-            // rule to be satisfied, so `Fixed(rule)` needs `rule` present (e.g. a calling component's global caller badge).
-            // `None` is not locked (deny_all can never be satisfied), but an owner-updatable deny_all owner is
-            // equivalent: nobody can ever change it.
-            let (rule, locked) = match owner_role {
-                OwnerRole::None => (rule!(deny_all), false),
-                OwnerRole::Fixed(rule) => (rule.clone(), true),
-                OwnerRole::Updatable(rule) => (rule.clone(), false),
-            };
-            lp_manager.set_owner_role(rule.clone());
-            pool.set_owner_role(rule);
-            if locked {
-                lp_manager.lock_owner_role();
-                pool.lock_owner_role();
-            }
         }
 
         /// Determines the liquidity pool to be used and its affiliated target ratio based on the current pair state 
