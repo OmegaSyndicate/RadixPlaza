@@ -1,4 +1,3 @@
-pub mod dex;
 pub mod pair;
 pub mod stables;
 pub mod types;

@@ -1,6 +1,4 @@
 use scrypto::prelude::*;
-use crate::pair::plazapair::PlazaPair;
-use crate::types::PairConfig;
 
 #[derive(ScryptoSbor, ScryptoEvent)]
 pub struct AddLiquidityEvent {
@@ -23,32 +21,3 @@ pub struct SwapEvent {
     pub quote_amount: Decimal,
 }
 
-#[derive(ScryptoSbor, ScryptoEvent)]
-pub struct PairCreated {
-    pub base_token: ResourceAddress,
-    pub config: PairConfig,
-    pub p0: Decimal,
-    pub component: Global<PlazaPair>,
-}
-
-#[derive(ScryptoSbor, ScryptoEvent)]
-pub struct TokenDeListed {
-    pub base_token: ResourceAddress,
-    pub component: Global<PlazaPair>,
-}
-
-#[derive(ScryptoSbor, ScryptoEvent)]
-pub struct TokenBlacklisted {
-    pub token: ResourceAddress,
-}
-
-#[derive(ScryptoSbor, ScryptoEvent)]
-pub struct TokenDeBlacklisted {
-    pub token: ResourceAddress,
-}
-
-#[derive(ScryptoSbor, ScryptoEvent)]
-pub struct PairRelisted {
-    pub token: ResourceAddress,
-    pub pair: Global<PlazaPair>,
-}

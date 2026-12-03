@@ -653,7 +653,7 @@ mod plazapair {
             lp_manager.set_metadata("icon_url", Url::of(LP_ICON_URL));
 
             // Replicate the semantics of `OwnerRole` on both the pool and the LP token. Locking requires the new owner
-            // rule to be satisfied, so `Fixed(rule)` needs `rule` present (e.g. the DEX's global caller badge).
+            // rule to be satisfied, so `Fixed(rule)` needs `rule` present (e.g. a calling component's global caller badge).
             // `None` is not locked (deny_all can never be satisfied), but an owner-updatable deny_all owner is
             // equivalent: nobody can ever change it.
             let (rule, locked) = match owner_role {
