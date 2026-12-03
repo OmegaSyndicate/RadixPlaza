@@ -5,9 +5,19 @@ use crate::events::*;
 use crate::helpers::*;
 use crate::types::*;
 
-/// The equilibrium price of a stable pair. Base and quote are pegged one to one, so unlike in a `PlazaPair` the
-/// reference price never moves: `p0` and the spot price at equilibrium are always `PEG`.
+/// The equilibrium price of a stable pair, base in quote. Unlike in a `PlazaPair` the reference price never moves:
+/// `p0` and the spot price at equilibrium are always `PEG`. Base and quote are pegged one to one, but the pricing
+/// works for any peg (see `tests/stablepair_peg.rs`, whose expectations are all relative to `p0`).
 const PEG: Decimal = ONE;
+
+/// The equilibrium price of a pool's own token in its counter token, which is what the curves work with: `PEG` for
+/// the base pool and its inverse for the quote pool.
+fn pool_peg(is_quote: bool) -> Decimal {
+    match is_quote {
+        true => ONE / PEG,
+        false => PEG,
+    }
+}
 
 /// The pair state at equilibrium: no shortage and the spot price back at the peg.
 fn equilibrium_state(last_outgoing: i64) -> PairState {
@@ -394,6 +404,7 @@ mod stablepair {
                 true => (self.quote_divisibility, self.base_divisibility),
                 false => (self.base_divisibility, self.quote_divisibility),
             };
+            let (input_peg, output_peg) = (pool_peg(input_is_quote), pool_peg(!input_is_quote));
             let input_in_shortage = self.in_shortage(input_is_quote);
 
             // Decay of the spot price filter since the last outgoing trade, per whole minute
@@ -407,15 +418,15 @@ mod stablepair {
             if input_in_shortage {
                 let (actual, surplus) = pool_reserves(input_pool);
                 let target = match actual > ZERO {
-                    true => calc_target_ratio(PEG, actual, surplus, config.k_in) * actual,
+                    true => calc_target_ratio(input_peg, actual, surplus, config.k_in) * actual,
                     false => ZERO,
                 };
                 let shortfall = target - actual;
 
                 if input_amount < shortfall {
                     incoming_in = input_amount;
-                    incoming_out = calc_incoming(input_amount, target, actual, PEG, config.k_in);
-                    state.target_ratio = calc_target_ratio(PEG, actual + incoming_in, surplus - incoming_out, config.k_in);
+                    incoming_out = calc_incoming(input_amount, target, actual, input_peg, config.k_in);
+                    state.target_ratio = calc_target_ratio(input_peg, actual + incoming_in, surplus - incoming_out, config.k_in);
                 } else {
                     // Equilibrium is reached: the whole surplus is paid out for the shortfall
                     incoming_in = shortfall;
@@ -444,18 +455,18 @@ mod stablepair {
                 };
 
                 // Anchor the outgoing curve at the filtered spot price by finding its virtual target
-                let incoming_spot = calc_spot(PEG, state.target_ratio, config.k_in);
+                let incoming_spot = calc_spot(output_peg, state.target_ratio, config.k_in);
                 let spot = factor * last_out_spot + (ONE - factor) * incoming_spot;
-                let virtual_target = calc_target_from_spot(spot, PEG, actual, config.k_out);
+                let virtual_target = calc_target_from_spot(spot, output_peg, actual, config.k_out);
 
                 outgoing_in = input_amount - incoming_in;
-                let amount_out = calc_outgoing(outgoing_in, virtual_target, actual, PEG, config.k_out);
+                let amount_out = calc_outgoing(outgoing_in, virtual_target, actual, output_peg, config.k_out);
                 outgoing_out = round_out(amount_out, output_divisibility);
 
                 // Store the target ratio of the incoming curve and the spot price on the outgoing curve
                 let new_actual = actual - amount_out;
-                let new_spot = calc_spot(PEG, virtual_target / new_actual, config.k_out);
-                state.target_ratio = calc_target_ratio(PEG, new_actual, surplus + outgoing_in, config.k_in);
+                let new_spot = calc_spot(output_peg, virtual_target / new_actual, config.k_out);
+                state.target_ratio = calc_target_ratio(output_peg, new_actual, surplus + outgoing_in, config.k_in);
                 (state.shortage, state.last_out_spot) = match input_is_quote {
                     true => (Shortage::BaseShortage, new_spot),
                     false => (Shortage::QuoteShortage, ONE / new_spot),
