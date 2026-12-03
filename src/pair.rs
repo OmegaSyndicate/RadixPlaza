@@ -212,20 +212,19 @@ mod plazapair {
 
                     // Ensure that an empty co-liquidity bucket is used
                     let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    pool.contribute((input_bucket.as_fungible(), empty_bucket.as_fungible()))
+                    contribute_to_pool(pool, (input_bucket, empty_bucket))
                 }
                 (false, false) => {
                     // Pool is not in shortage, co_liquidity not required
                     let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    pool.contribute((input_bucket.as_fungible(), empty_bucket.as_fungible()))
+                    contribute_to_pool(pool, (input_bucket, empty_bucket))
                 }
                 (false, true) => {
-                    // Pool is currently in shortage. Need to add co_liquidity bucket
-                    pool.contribute(
-                        (
-                            input_bucket.as_fungible(),
-                            co_liquidity_bucket.expect("In shortage: co-liquidity required.").as_fungible()
-                        )
+                    // Pool is currently in shortage. Need to add co_liquidity bucket. This is the only case where
+                    // the native pool rounds a contribution down; `contribute_to_pool` makes up the difference.
+                    contribute_to_pool(
+                        pool,
+                        (input_bucket, co_liquidity_bucket.expect("In shortage: co-liquidity required."))
                     )
                 }
             };
