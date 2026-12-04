@@ -21,23 +21,7 @@ fn pool_peg(is_quote: bool) -> Decimal {
 
 /// The pair state at equilibrium: no shortage and the spot price back at the peg.
 fn equilibrium_state(last_outgoing: i64) -> PairState {
-    PairState {
-        p0: PEG,
-        shortage: Shortage::Equilibrium,
-        target_ratio: ONE,
-        last_outgoing,
-        last_out_spot: PEG,
-    }
-}
-
-/// Rounds an amount entering a pool, in favour of the pool.
-fn round_in(amount: Decimal, divisibility: u8) -> Decimal {
-    amount.checked_round(divisibility, RoundingMode::AwayFromZero).unwrap()
-}
-
-/// Rounds an amount leaving a pool, in favour of the pool.
-fn round_out(amount: Decimal, divisibility: u8) -> Decimal {
-    amount.checked_round(divisibility, RoundingMode::ToZero).unwrap()
+    PairState::equilibrium(PEG, last_outgoing)
 }
 
 #[blueprint]
@@ -131,43 +115,14 @@ mod stablepair {
             quote_address: ResourceAddress,
             config: PairConfig,
         ) -> Global<PlazaStablePair> {
-            assert!(config.k_in >= MIN_K_IN_STABLE, "Invalid k_in value");
-            assert!(config.k_out > config.k_in, "k_out should be larger than k_in");
-            assert!(config.k_out < CLIP_K_OUT_1 || config.k_out == ONE || config.k_out > CLIP_K_OUT_2, "Invalid k_out value");
-            assert!(config.fee >= ZERO && config.fee < ONE_TENTH, "Invalid fee level");
-            assert!(config.decay_factor >= ZERO && config.decay_factor < ONE, "Invalid decay factor");
+            validate_config(&config, MIN_K_IN_STABLE);
 
-            // Reserve address for Actor Virtual Badge
+            // Reserve the address, whose global caller badge will manage the pools
             let (address_reservation, component_address) =
                 Runtime::allocate_component_address(PlazaStablePair::blueprint_id());
-            let access_rule = rule!(require(NonFungibleGlobalId::global_caller_badge(component_address)));
 
-            // Gather token properties
-            let base_divisibility = ResourceManager::from(base_address).resource_type().divisibility().unwrap();
-            let quote_divisibility = ResourceManager::from(quote_address).resource_type().divisibility().unwrap();
-            assert!(base_divisibility >= 6, "Bad base divisibility");
-            assert!(quote_divisibility >= 6, "Bad quote divisibility");
-
-            // The pools (and their LP tokens) are created with a temporary owner that only this package can satisfy,
-            // so `finalize_pool` can set the LP token metadata before handing ownership to `owner_role`. The order of
-            // the resources is load-bearing: each pool's own token comes first.
-            let temp_owner_role = OwnerRole::Updatable(rule!(require(
-                NonFungibleGlobalId::package_of_direct_caller_badge(Runtime::package_address())
-            )));
-            let base_pool = Blueprint::<TwoResourcePool>::instantiate(
-                temp_owner_role.clone(),
-                access_rule.clone(),
-                (base_address, quote_address),
-                None,
-            );
-            let quote_pool = Blueprint::<TwoResourcePool>::instantiate(
-                temp_owner_role,
-                access_rule,
-                (quote_address, base_address),
-                None,
-            );
-            finalize_pool(&base_pool, "BASELP", &owner_role);
-            finalize_pool(&quote_pool, "QUOTELP", &owner_role);
+            let (base_divisibility, quote_divisibility) = token_divisibilities(base_address, quote_address);
+            let (base_pool, quote_pool) = create_pools(component_address, base_address, quote_address, &owner_role);
 
             Runtime::emit_event(PairCreatedEvent{base_address, quote_address, config});
 
@@ -213,29 +168,11 @@ mod stablepair {
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
             let is_quote = input_bucket.resource_address() == self.quote_address;
-            let input_amount = input_bucket.amount();
-            let in_shortage = self.in_shortage(is_quote);
             let (mut pool, counter_address) = match is_quote {
                 true => (self.quote_pool, self.base_address),
                 false => (self.base_pool, self.quote_address),
             };
-            let pool_is_empty = pool_reserves(&pool).0 == ZERO;
-
-            // An empty pool can't be in shortage. Otherwise, a pool in shortage needs co-liquidity. This is the only
-            // case where the native pool rounds a contribution down; `contribute_to_pool` makes up the difference.
-            if pool_is_empty && in_shortage {
-                self.state = equilibrium_state(self.state.last_outgoing);
-            }
-            let co_liquidity = match in_shortage && !pool_is_empty {
-                true => co_liquidity_bucket.expect("In shortage: co-liquidity required."),
-                false => Bucket::new(counter_address),
-            };
-            let (lp_bucket, remainder) = contribute_to_pool(&mut pool, (input_bucket, co_liquidity));
-
-            let lp_amount = lp_bucket.amount();
-            Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount, lp_amount});
-
-            (lp_bucket.into(), remainder.map(Into::into))
+            add_liquidity_to_pool(&mut self.state, &mut pool, input_bucket, co_liquidity_bucket, counter_address, is_quote)
         }
 
         /// Redeems LP tokens of the base pool (`is_quote` false) or the quote pool (`is_quote` true).
@@ -253,14 +190,7 @@ mod stablepair {
                 true => &mut self.quote_pool,
                 false => &mut self.base_pool,
             };
-
-            let lp_amount = lp_bucket.amount();
-            let (main_bucket, other_bucket) = pool.redeem(lp_bucket.as_fungible());
-
-            let (main_amount, other_amount) = (main_bucket.amount(), other_bucket.amount());
-            Runtime::emit_event(RemoveLiquidityEvent{is_quote, main_amount, other_amount, lp_amount});
-
-            (main_bucket.into(), other_bucket.into())
+            remove_liquidity_from_pool(pool, lp_bucket, is_quote)
         }
 
         /// Swaps the tokens in `input_bucket` for the other token of the pair. All amounts are computed by `quote`:
@@ -283,35 +213,17 @@ mod stablepair {
             let input_amount = input_bucket.amount();
             let input_is_quote = input_bucket.resource_address() == self.quote_address;
             let (output_amount, _remainder, fee, allocation, new_state) = self.quote(input_amount, input_is_quote);
+            emit_swap_event(input_amount, output_amount, input_is_quote);
 
-            let (base_amount, quote_amount) = match input_is_quote {
-                true => (-output_amount, input_amount),
-                false => (input_amount, -output_amount),
-            };
-            Runtime::emit_event(SwapEvent{base_amount, quote_amount});
-
-            // Process the pool allocations
-            let (base_pool, quote_pool) = (&mut self.base_pool, &mut self.quote_pool);
-            let mut output_bucket = match input_is_quote {
-                true => {
-                    deposit_to_pool(base_pool, &mut input_bucket, allocation.base_quote);
-                    deposit_to_pool(quote_pool, &mut input_bucket, allocation.quote_quote);
-
-                    let mut bucket = Bucket::new(self.base_address);
-                    withdraw_from_pool(base_pool, &mut bucket, allocation.base_base);
-                    withdraw_from_pool(quote_pool, &mut bucket, allocation.quote_base);
-                    bucket
-                },
-                false => {
-                    deposit_to_pool(base_pool, &mut input_bucket, allocation.base_base);
-                    deposit_to_pool(quote_pool, &mut input_bucket, allocation.quote_base);
-
-                    let mut bucket = Bucket::new(self.quote_address);
-                    withdraw_from_pool(base_pool, &mut bucket, allocation.base_quote);
-                    withdraw_from_pool(quote_pool, &mut bucket, allocation.quote_quote);
-                    bucket
-                }
-            };
+            let output_address = if input_is_quote { self.base_address } else { self.quote_address };
+            let mut output_bucket = apply_allocation(
+                &mut self.base_pool,
+                &mut self.quote_pool,
+                &mut input_bucket,
+                &allocation,
+                input_is_quote,
+                output_address,
+            );
 
             // Adjust pair state and donate the fee
             self.state = new_state;
@@ -320,15 +232,7 @@ mod stablepair {
             }
             assert!(output_bucket.amount() == output_amount, "Something doesn't add up");
 
-            let remainder = match input_bucket.is_empty() {
-                true => {
-                    input_bucket.drop_empty();
-                    None
-                },
-                false => Some(input_bucket),
-            };
-
-            (output_bucket, remainder)
+            (output_bucket, non_empty(input_bucket))
         }
 
         /// Donates tokens to the pool of their own kind, to the benefit of its liquidity providers. If that token is
@@ -346,16 +250,7 @@ mod stablepair {
                 true => (self.quote_address, self.quote_pool),
                 false => (self.base_address, self.base_pool),
             };
-            assert!(donation_bucket.resource_address() == address, "Wrong token");
-
-            if self.in_shortage(donation_is_quote) {
-                let (actual, _surplus) = pool_reserves(&pool);
-                let donation_amount = donation_bucket.amount();
-                let new_target = self.state.target_ratio * actual + donation_amount;
-                self.state.target_ratio = new_target / (actual + donation_amount);
-            }
-
-            pool.protected_deposit(donation_bucket.as_fungible());
+            donate_to_own_pool(&mut self.state, &mut pool, address, donation_bucket, donation_is_quote);
         }
 
         /// Computes a swap of `input_amount` tokens without executing it. This is where all trade logic lives:
@@ -405,12 +300,11 @@ mod stablepair {
                 false => (self.base_divisibility, self.quote_divisibility),
             };
             let (input_peg, output_peg) = (pool_peg(input_is_quote), pool_peg(!input_is_quote));
-            let input_in_shortage = self.in_shortage(input_is_quote);
+            let input_in_shortage = state.in_shortage(input_is_quote);
 
             // Decay of the spot price filter since the last outgoing trade, per whole minute
             let t = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
-            let minutes = (t - state.last_outgoing).max(0) / 60;
-            let factor = Decimal::checked_powi(&config.decay_factor, minutes).unwrap();
+            let factor = filter_factor(config.decay_factor, state.last_outgoing, t);
 
             // Incoming leg. The target is recomputed from the reserves rather than taken from the state, which puts
             // the reserves on the incoming curve and so mops up the excess surplus left by the sparser outgoing curve.
@@ -525,16 +419,8 @@ mod stablepair {
         /// # Panics
         /// If `new_fee` is negative or not below `ONE_TENTH`.
         pub fn update_fee(&mut self, new_fee: Decimal) {
-            assert!(new_fee >= ZERO && new_fee < ONE_TENTH, "Invalid fee level");
+            validate_fee(new_fee);
             self.config.fee = new_fee;
-        }
-
-        /// Whether the quote token (`is_quote` true) or the base token (false) is in shortage.
-        fn in_shortage(&self, is_quote: bool) -> bool {
-            self.state.shortage == match is_quote {
-                true => Shortage::QuoteShortage,
-                false => Shortage::BaseShortage,
-            }
         }
     }
 }

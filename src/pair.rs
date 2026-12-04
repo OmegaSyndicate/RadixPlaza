@@ -80,71 +80,27 @@ mod plazapair {
             config: PairConfig,
             initial_price: Decimal,
         ) -> Global<PlazaPair> {
-            assert!(config.k_in >= MIN_K_IN, "Invalid k_in value");
-            assert!(config.k_out > config.k_in, "k_out should be larger than k_in");
-            assert!(config.k_out < CLIP_K_OUT_1 || config.k_out == ONE || config.k_out > CLIP_K_OUT_2, "Invalid k_out value");
-            assert!(config.fee >= ZERO && config.fee < ONE_TENTH, "Invalid fee level");
-            assert!(config.decay_factor >= ZERO && config.decay_factor < ONE, "Invalid decay factor");
+            validate_config(&config, MIN_K_IN);
             assert!(initial_price > ZERO, "Invalid price");
 
-            // Reserve address for Actor Virtual Badge
+            // Reserve the address, whose global caller badge will manage the pools
             let (address_reservation, component_address) =
                 Runtime::allocate_component_address(PlazaPair::blueprint_id());
-            let global_component_caller_badge =
-                NonFungibleGlobalId::global_caller_badge(component_address);
-            let access_rule = rule!(require(global_component_caller_badge));
 
-            // Gather token properties
-            let base_manager = ResourceManager::from(base_address);
-            let quote_manager = ResourceManager::from(quote_address);
-            let base_divisibility = base_manager.resource_type().divisibility().unwrap();
-            let quote_divisibility = quote_manager.resource_type().divisibility().unwrap();
-            assert!(base_divisibility >= 6, "Bad base divisibility");
-            assert!(quote_divisibility >= 6, "Bad quote divisibility");
-
-            // The pools (and their LP tokens) are created with a temporary owner that only this package can satisfy,
-            // so the LP token metadata can be set below. Ownership is handed to `owner_role` right after.
-            let temp_owner_role = OwnerRole::Updatable(rule!(require(
-                NonFungibleGlobalId::package_of_direct_caller_badge(Runtime::package_address())
-            )));
-
-            // Create pool for base liquidity providers
-            let base_pool = Blueprint::<TwoResourcePool>::instantiate(
-                temp_owner_role.clone(),
-                access_rule.clone(),
-                (base_address, quote_address),
-                None,
-            );
-
-            // Create pool for quote liquidity providers
-            let quote_pool = Blueprint::<TwoResourcePool>::instantiate(
-                temp_owner_role,
-                access_rule,
-                (quote_address, base_address),
-                None,
-            );
-
-            // Set LP token metadata and transfer ownership of pools and LP tokens to the actual owner
-            finalize_pool(&base_pool, "BASELP", &owner_role);
-            finalize_pool(&quote_pool, "QUOTELP", &owner_role);
+            let (base_divisibility, quote_divisibility) = token_divisibilities(base_address, quote_address);
+            let (base_pool, quote_pool) = create_pools(component_address, base_address, quote_address, &owner_role);
 
             // Instantiate a PlazaPair component
             let now = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
             Self {
-                config: config,
-                state: PairState {
-                    p0: initial_price,
-                    shortage: Shortage::Equilibrium,
-                    target_ratio: ONE,
-                    last_outgoing: now,
-                    last_out_spot: initial_price,
-                },
-                base_address: base_address,
-                quote_address: quote_address,
-                base_divisibility: base_divisibility,
-                quote_divisibility: quote_divisibility,
-                base_pool: base_pool,
-                quote_pool: quote_pool,
+                config,
+                state: PairState::equilibrium(initial_price, now),
+                base_address,
+                quote_address,
+                base_divisibility,
+                quote_divisibility,
+                base_pool,
+                quote_pool,
             }
             .instantiate()
             .prepare_to_globalize(owner_role)
@@ -184,56 +140,11 @@ mod plazapair {
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
             let is_quote = input_bucket.resource_address() == self.quote_address;
-
-            // Retrieve appropriate liquidity pool and determine whether it's in shortage
-            let (pool, in_shortage) = match is_quote {
-                true => {
-                    let in_shortage = self.state.shortage == Shortage::QuoteShortage;
-                    (&mut self.quote_pool, in_shortage)
-                }
-                false => {
-                    let in_shortage = self.state.shortage == Shortage::BaseShortage;
-                    (&mut self.base_pool, in_shortage)
-                }
+            let (mut pool, counter_address) = match is_quote {
+                true => (self.quote_pool, self.base_address),
+                false => (self.base_pool, self.quote_address),
             };
-
-            let input_amount = input_bucket.amount();
-            let reserve = *pool.get_vault_amounts().get_index(0).map(|(_addr, amount)| amount).unwrap();
-
-            // Add liquidity bucket(s) to the pool
-            let (lp_bucket, remainder) = match (reserve == ZERO, in_shortage) {
-                (true, _) => {
-                    // Pool is empty: reset pair to equilbrium if this token was in shortage
-                    if in_shortage {
-                        self.state.shortage = Shortage::Equilibrium;
-                        self.state.target_ratio = ONE;
-                        self.state.last_out_spot = self.state.p0;
-                    }
-
-                    // Ensure that an empty co-liquidity bucket is used
-                    let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    contribute_to_pool(pool, (input_bucket, empty_bucket))
-                }
-                (false, false) => {
-                    // Pool is not in shortage, co_liquidity not required
-                    let empty_bucket = Bucket::new(if is_quote { self.base_address } else { self.quote_address });
-                    contribute_to_pool(pool, (input_bucket, empty_bucket))
-                }
-                (false, true) => {
-                    // Pool is currently in shortage. Need to add co_liquidity bucket. This is the only case where
-                    // the native pool rounds a contribution down; `contribute_to_pool` makes up the difference.
-                    contribute_to_pool(
-                        pool,
-                        (input_bucket, co_liquidity_bucket.expect("In shortage: co-liquidity required."))
-                    )
-                }
-            };
-        
-            // Emit add liquidity event
-            let lp_amount = lp_bucket.amount();
-            Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount, lp_amount});
-
-            (lp_bucket.into(), remainder.map(Into::into))
+            add_liquidity_to_pool(&mut self.state, &mut pool, input_bucket, co_liquidity_bucket, counter_address, is_quote)
         }
 
         /// The function `remove_liquidity` is designed to process the withdrawal of liquidity from a specified
@@ -254,21 +165,11 @@ mod plazapair {
         /// * `(Bucket, Bucket)` - A tuple containing two Buckets which represent the remaining main_bucket and other_bucket 
         ///   after the liquidity redemption process.
         pub fn remove_liquidity(&mut self, lp_bucket: Bucket, is_quote: bool) -> (Bucket, Bucket) {
-            // Get corresponding pool component
             let pool = match is_quote {
                 true => &mut self.quote_pool,
                 false => &mut self.base_pool,
             };
-
-            // Retrieve liquidity and return to the caller
-            let lp_amount = lp_bucket.amount();
-            let (main_bucket, other_bucket) = pool.redeem(lp_bucket.as_fungible());
-
-            // Emit RemoveLiquidityEvent
-            let (main_amount, other_amount) = (main_bucket.amount(), other_bucket.amount());
-            Runtime::emit_event(RemoveLiquidityEvent{is_quote, main_amount, other_amount, lp_amount});
-
-            (main_bucket.into(), other_bucket.into())
+            remove_liquidity_from_pool(pool, lp_bucket, is_quote)
         }
 
         /// Executes a token swap operation using the 'input_bucket', adjusting the state of the liquidity pair and 
@@ -299,36 +200,18 @@ mod plazapair {
             let input_amount = input_bucket.amount();
             let input_is_quote = input_bucket.resource_address() == self.quote_address;
             let (output_amount, _remainder, fee, allocation, new_state) = self.quote(input_amount, input_is_quote);
-
-            // Match values to log trade event
-            let (base_amount, quote_amount) = match input_is_quote{
-                true => (-output_amount, input_amount),
-                false => (input_amount, -output_amount),
-            };
-            Runtime::emit_event(SwapEvent{base_amount, quote_amount});
+            emit_swap_event(input_amount, output_amount, input_is_quote);
 
             // Process the pool allocations
-            let (base_pool, quote_pool) = (&mut self.base_pool, &mut self.quote_pool);
-            let mut output_bucket = match input_is_quote {
-                true => {
-                    deposit_to_pool(base_pool, &mut input_bucket, allocation.base_quote);
-                    deposit_to_pool(quote_pool, &mut input_bucket, allocation.quote_quote);
-                    
-                    let mut bucket = Bucket::new(self.base_address);
-                    withdraw_from_pool(base_pool, &mut bucket, allocation.base_base);
-                    withdraw_from_pool(quote_pool, &mut bucket, allocation.quote_base);
-                    bucket
-                },
-                false => {
-                    deposit_to_pool(base_pool, &mut input_bucket, allocation.base_base);
-                    deposit_to_pool(quote_pool, &mut input_bucket, allocation.quote_base);
-                    
-                    let mut bucket = Bucket::new(self.quote_address);
-                    withdraw_from_pool(base_pool, &mut bucket, allocation.base_quote);
-                    withdraw_from_pool(quote_pool, &mut bucket, allocation.quote_quote);
-                    bucket
-                }
-            };
+            let output_address = if input_is_quote { self.base_address } else { self.quote_address };
+            let mut output_bucket = apply_allocation(
+                &mut self.base_pool,
+                &mut self.quote_pool,
+                &mut input_bucket,
+                &allocation,
+                input_is_quote,
+                output_address,
+            );
 
             // Adjust pair state and donate the fee
             self.state = new_state;
@@ -337,16 +220,7 @@ mod plazapair {
             }
             assert!(output_bucket.amount() == output_amount, "Something doesn't add up");
 
-            // Create remainder bucket option
-            let remainder = match input_bucket.is_empty() {
-                true => {
-                    input_bucket.drop_empty();
-                    None
-                },
-                false => Some(input_bucket),
-            };
-
-            (output_bucket, remainder)
+            (output_bucket, non_empty(input_bucket))
         }
 
         /// Processes a token donation and deposits it into the appropriate liquidity pool. The function handles 
@@ -367,30 +241,11 @@ mod plazapair {
             donation_bucket: Bucket,
             donation_is_quote: bool
         ) {
-            let (address, in_shortage) = match donation_is_quote {
-                true => (self.quote_address, self.state.shortage == Shortage::QuoteShortage),
-                false => (self.base_address, self.state.shortage == Shortage::BaseShortage),
+            let (address, mut pool) = match donation_is_quote {
+                true => (self.quote_address, self.quote_pool),
+                false => (self.base_address, self.base_pool),
             };
-            assert!(donation_bucket.resource_address() == address, "Wrong token");
-
-            // Update target ratio if the donated token is in shortage
-            if in_shortage {
-                let target_ratio = self.state.target_ratio;
-                let (actual, _surplus, _shortfall) = match donation_is_quote {
-                    true => self.assess_pool(&self.quote_pool, target_ratio),
-                    false => self.assess_pool(&self.base_pool, target_ratio),
-                }; 
-                let donation_amount = donation_bucket.amount();
-                let new_actual = actual + donation_amount;
-                let new_target = target_ratio * actual + donation_amount;
-                self.state.target_ratio = new_target / new_actual;
-            }
-
-            // Transfer the donation to the pool
-            match donation_is_quote {
-                true => &self.quote_pool.protected_deposit(donation_bucket.as_fungible()),
-                false => &self.base_pool.protected_deposit(donation_bucket.as_fungible()),
-            };
+            donate_to_own_pool(&mut self.state, &mut pool, address, donation_bucket, donation_is_quote);
         }
 
         /// Generates a quotation from the AMM for a token swap operation considering the amount of the input tokens 
@@ -424,12 +279,12 @@ mod plazapair {
 
             // Check which pool we're workings with and extract relevant values
             let (mut pool, old_pref, incoming) = self.select_pool(&new_state, input_is_quote);
-            let (mut actual, surplus, shortfall) = self.assess_pool(&pool, new_state.target_ratio);
+            let (mut actual, surplus) = pool_reserves(pool);
+            let shortfall = new_state.target_ratio * actual - actual;
 
             // Compute time since previous trade and resulting decay factor for the filter
             let t = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
-            let delta_t = (t - new_state.last_outgoing).max(0);
-            let factor = Decimal::checked_powi(&self.config.decay_factor, delta_t / 60).unwrap();
+            let factor = filter_factor(self.config.decay_factor, new_state.last_outgoing, t);
 
             // Caculate the filtered reference price
             let mut p_ref_ss = match shortfall > ZERO {
@@ -473,23 +328,14 @@ mod plazapair {
                     let new_surplus = surplus - output_amount;
                     new_state.target_ratio = calc_target_ratio(p_ref_ss, new_actual, new_surplus, self.config.k_in);
                 } else {
-                    // Set to equilibrium and switch pools
-                    new_state.shortage = Shortage::Equilibrium;
-                    new_state.target_ratio = ONE;
-                    pool = match pool == &self.base_pool {
-                        true => {
-                            new_state.last_out_spot = p_ref;
-                            new_state.p0 = p_ref;
-                            &self.quote_pool
-                        },
-                        false => {
-                            new_state.last_out_spot = ONE / p_ref;
-                            new_state.p0 = ONE / p_ref;
-                            &self.base_pool
-                        },
+                    // Set to equilibrium (at the reference price, which the state keeps base in quote) and switch pools
+                    let (next_pool, p0) = match pool == &self.base_pool {
+                        true => (&self.quote_pool, p_ref),
+                        false => (&self.base_pool, ONE / p_ref),
                     };
-                    let reserves = pool.get_vault_amounts();
-                    actual = *reserves.get_index(0).map(|(_addr, amount)| amount).unwrap();
+                    new_state = PairState::equilibrium(p0, new_state.last_outgoing);
+                    pool = next_pool;
+                    actual = pool_reserves(pool).0;
 
                     // Update running parameters for possible outgoing leg
                     output_amount = surplus;
@@ -502,26 +348,14 @@ mod plazapair {
             // Allocate pool changes
             match input_is_quote {
                 true => {
-                    quote_base = output_amount.checked_round(
-                        self.base_divisibility,
-                        RoundingMode::ToZero
-                    ).unwrap();
-                    quote_quote = amount_traded.checked_round(
-                        self.quote_divisibility,
-                        RoundingMode::AwayFromZero
-                    ).unwrap();
+                    quote_base = round_out(output_amount, self.base_divisibility);
+                    quote_quote = round_in(amount_traded, self.quote_divisibility);
                     output_amount = quote_base;
                     amount_traded = quote_quote;
                 },
                 false => {
-                    base_base = amount_traded.checked_round(
-                        self.base_divisibility,
-                        RoundingMode::AwayFromZero
-                    ).unwrap();
-                    base_quote = output_amount.checked_round(
-                        self.quote_divisibility,
-                        RoundingMode::ToZero
-                    ).unwrap();
+                    base_base = round_in(amount_traded, self.base_divisibility);
+                    base_quote = round_out(output_amount, self.quote_divisibility);
                     amount_traded = base_base;
                     output_amount = base_quote;
                 }
@@ -553,19 +387,13 @@ mod plazapair {
                 let new_actual = actual - outgoing_amount;
                 match input_is_quote {
                     true => {
-                        base_base = outgoing_amount.checked_round(
-                            self.base_divisibility,
-                            RoundingMode::ToZero
-                        ).unwrap();
+                        base_base = round_out(outgoing_amount, self.base_divisibility);
                         base_quote = input_amount - amount_traded;
                         output_amount += base_base;
                     },
                     false => {
                         quote_base = input_amount - amount_traded;
-                        quote_quote = outgoing_amount.checked_round(
-                            self.quote_divisibility,
-                            RoundingMode::ToZero
-                        ).unwrap();
+                        quote_quote = round_out(outgoing_amount, self.quote_divisibility);
                         output_amount += quote_quote;
                     }
                 };
@@ -590,19 +418,12 @@ mod plazapair {
 
             // No liquidity in outgoing direction, reset to equilibrium
             if amount_traded < input_amount {
-                new_state.shortage = Shortage::Equilibrium;
-                new_state.target_ratio = ONE;
-                new_state.last_out_spot = new_state.p0;
-                new_state.last_outgoing = t;
+                new_state = PairState::equilibrium(new_state.p0, t);
             }
 
             // Calculate output variables
             let fee_divisibility = if input_is_quote { self.base_divisibility } else { self.quote_divisibility };
-            let fee = (self.config.fee * output_amount)
-                .checked_round(
-                    fee_divisibility,
-                    RoundingMode::AwayFromZero
-                ).unwrap();
+            let fee = round_in(self.config.fee * output_amount, fee_divisibility);
             let remainder = input_amount - amount_traded;
             let allocation = TradeAllocation{base_base, base_quote, quote_base, quote_quote};
 
@@ -659,27 +480,6 @@ mod plazapair {
                 (Shortage::QuoteShortage, true) => (&self.quote_pool, p_ref_inv, true),
                 (Shortage::QuoteShortage, false) => (&self.quote_pool, p_ref_inv, false),
             }
-        }
-
-        /// Performs an evaluation of a provided liquidity pool, extracting crucial numerical information relevant 
-        /// for trading calculations. Specifically, it derives 'actual', 'surplus', and 'shortfall' amounts from
-        /// the pool utilising the 'target_ratio' for shortfall computation.
-        ///
-        /// # Arguments
-        /// * `pool: &Global<TwoResourcePool>` - A reference to the pool which is to be assessed.
-        /// * `target_ratio: Decimal` - The specific ratio that is used in computing the shortfall.
-        ///
-        /// # Return
-        /// Returns a tuple of Decimals containing:
-        /// * `actual: Decimal` - Represents the current amount of desired primary tokens in the liquidity pool.
-        /// * `surplus: Decimal` - Represents the current amount of less desired secondary tokens within the pool.
-        /// * `shortfall: Decimal` - Represents the shortage of primary tokens in the pool.
-        fn  assess_pool(&self, pool: &Global<TwoResourcePool>, target_ratio: Decimal) -> (Decimal, Decimal, Decimal) {
-            let reserves = pool.get_vault_amounts();
-            let actual = *reserves.get_index(0).map(|(_addr, amount)| amount).unwrap();
-            let surplus = *reserves.get_index(1).map(|(_addr, amount)| amount).unwrap();
-            let shortfall = target_ratio * actual - actual;
-            (actual, surplus, shortfall)
         }
     }
 }

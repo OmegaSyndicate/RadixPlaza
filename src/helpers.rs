@@ -1,5 +1,217 @@
+//! Code shared by `PlazaPair` and `PlazaStablePair`: everything except the pricing in their `quote` methods.
+//!
+//! Both blueprints keep their fields flat and pass the ones a helper needs, so the shared code doesn't change the
+//! components' state layout.
+
 use scrypto::prelude::*;
 use crate::constants::*;
+use crate::events::*;
+use crate::types::*;
+
+/// Asserts that `config` is in range for a pair whose `k_in` may go down to `min_k_in`. `k_out` is kept away from
+/// one (other than one itself) because `calc_outgoing` divides by `1 - k_out`.
+pub fn validate_config(config: &PairConfig, min_k_in: Decimal) {
+    assert!(config.k_in >= min_k_in, "Invalid k_in value");
+    assert!(config.k_out > config.k_in, "k_out should be larger than k_in");
+    assert!(config.k_out < CLIP_K_OUT_1 || config.k_out == ONE || config.k_out > CLIP_K_OUT_2, "Invalid k_out value");
+    validate_fee(config.fee);
+    assert!(config.decay_factor >= ZERO && config.decay_factor < ONE, "Invalid decay factor");
+}
+
+/// Asserts that `fee` is a valid trading fee fraction: at least zero and below `ONE_TENTH`.
+pub fn validate_fee(fee: Decimal) {
+    assert!(fee >= ZERO && fee < ONE_TENTH, "Invalid fee level");
+}
+
+/// Reads the divisibility of the base and quote tokens and asserts that both are at least 6.
+pub fn token_divisibilities(base_address: ResourceAddress, quote_address: ResourceAddress) -> (u8, u8) {
+    let base_divisibility = ResourceManager::from(base_address).resource_type().divisibility().unwrap();
+    let quote_divisibility = ResourceManager::from(quote_address).resource_type().divisibility().unwrap();
+    assert!(base_divisibility >= 6, "Bad base divisibility");
+    assert!(quote_divisibility >= 6, "Bad quote divisibility");
+    (base_divisibility, quote_divisibility)
+}
+
+/// Creates the base and quote pools of a pair, managed by the pair component at `component_address`, and hands their
+/// ownership (and that of their LP tokens) to `owner_role`.
+///
+/// The order of the resources is load-bearing: each pool's own token comes first (see `pool_reserves`).
+pub fn create_pools(
+    component_address: ComponentAddress,
+    base_address: ResourceAddress,
+    quote_address: ResourceAddress,
+    owner_role: &OwnerRole,
+) -> (Global<TwoResourcePool>, Global<TwoResourcePool>) {
+    let access_rule = rule!(require(NonFungibleGlobalId::global_caller_badge(component_address)));
+
+    // The pools (and their LP tokens) are created with a temporary owner that only this package can satisfy, so
+    // `finalize_pool` can set the LP token metadata before handing ownership to `owner_role`.
+    let temp_owner_role = OwnerRole::Updatable(rule!(require(
+        NonFungibleGlobalId::package_of_direct_caller_badge(Runtime::package_address())
+    )));
+    let base_pool = Blueprint::<TwoResourcePool>::instantiate(
+        temp_owner_role.clone(),
+        access_rule.clone(),
+        (base_address, quote_address),
+        None,
+    );
+    let quote_pool = Blueprint::<TwoResourcePool>::instantiate(
+        temp_owner_role,
+        access_rule,
+        (quote_address, base_address),
+        None,
+    );
+    finalize_pool(&base_pool, "BASELP", owner_role);
+    finalize_pool(&quote_pool, "QUOTELP", owner_role);
+
+    (base_pool, quote_pool)
+}
+
+/// Adds the tokens in `input_bucket` to `pool`, their own pool, in return for its LP tokens.
+///
+/// If that token is in shortage, the pool also holds counter tokens and the liquidity has to be added in the same
+/// ratio: `co_liquidity_bucket` must then hold the counter tokens. If the pool is empty instead, the shortage is void
+/// and `state` is reset to equilibrium at its current reference price. Emits an `AddLiquidityEvent`.
+///
+/// Returns the LP tokens and the part of the input that was not needed, if any.
+pub fn add_liquidity_to_pool(
+    state: &mut PairState,
+    pool: &mut Global<TwoResourcePool>,
+    input_bucket: Bucket,
+    co_liquidity_bucket: Option<Bucket>,
+    counter_address: ResourceAddress,
+    is_quote: bool,
+) -> (Bucket, Option<Bucket>) {
+    let input_amount = input_bucket.amount();
+    let in_shortage = state.in_shortage(is_quote);
+    let pool_is_empty = pool_reserves(pool).0 == ZERO;
+
+    // An empty pool can't be in shortage. Otherwise, a pool in shortage needs co-liquidity. This is the only case
+    // where the native pool rounds a contribution down; `contribute_to_pool` makes up the difference.
+    if pool_is_empty && in_shortage {
+        *state = PairState::equilibrium(state.p0, state.last_outgoing);
+    }
+    let co_liquidity = match in_shortage && !pool_is_empty {
+        true => co_liquidity_bucket.expect("In shortage: co-liquidity required."),
+        false => Bucket::new(counter_address),
+    };
+    let (lp_bucket, remainder) = contribute_to_pool(pool, (input_bucket, co_liquidity));
+
+    let lp_amount = lp_bucket.amount();
+    Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount, lp_amount});
+
+    (lp_bucket.into(), remainder.map(Into::into))
+}
+
+/// Redeems the LP tokens in `lp_bucket` from `pool`, the base pool (`is_quote` false) or the quote pool (true).
+/// Emits a `RemoveLiquidityEvent`.
+///
+/// Returns the pool's own tokens and the counter tokens it held in their place.
+pub fn remove_liquidity_from_pool(
+    pool: &mut Global<TwoResourcePool>,
+    lp_bucket: Bucket,
+    is_quote: bool,
+) -> (Bucket, Bucket) {
+    let lp_amount = lp_bucket.amount();
+    let (main_bucket, other_bucket) = pool.redeem(lp_bucket.as_fungible());
+
+    let (main_amount, other_amount) = (main_bucket.amount(), other_bucket.amount());
+    Runtime::emit_event(RemoveLiquidityEvent{is_quote, main_amount, other_amount, lp_amount});
+
+    (main_bucket.into(), other_bucket.into())
+}
+
+/// Emits the `SwapEvent` of a trade of `input_amount` for `output_amount`, signed from the pair's point of view.
+pub fn emit_swap_event(input_amount: Decimal, output_amount: Decimal, input_is_quote: bool) {
+    let (base_amount, quote_amount) = match input_is_quote {
+        true => (-output_amount, input_amount),
+        false => (input_amount, -output_amount),
+    };
+    Runtime::emit_event(SwapEvent{base_amount, quote_amount});
+}
+
+/// Moves the amounts of a `TradeAllocation` between the trader and the pools: each pool takes its share of the input
+/// from `input_bucket` and pays out its share of the output, which is returned in a new bucket of `output_address`.
+pub fn apply_allocation(
+    base_pool: &mut Global<TwoResourcePool>,
+    quote_pool: &mut Global<TwoResourcePool>,
+    input_bucket: &mut Bucket,
+    allocation: &TradeAllocation,
+    input_is_quote: bool,
+    output_address: ResourceAddress,
+) -> Bucket {
+    let ((base_in, quote_in), (base_out, quote_out)) = match input_is_quote {
+        true => (
+            (allocation.base_quote, allocation.quote_quote),
+            (allocation.base_base, allocation.quote_base),
+        ),
+        false => (
+            (allocation.base_base, allocation.quote_base),
+            (allocation.base_quote, allocation.quote_quote),
+        ),
+    };
+
+    deposit_to_pool(base_pool, input_bucket, base_in);
+    deposit_to_pool(quote_pool, input_bucket, quote_in);
+
+    let mut output_bucket = Bucket::new(output_address);
+    withdraw_from_pool(base_pool, &mut output_bucket, base_out);
+    withdraw_from_pool(quote_pool, &mut output_bucket, quote_out);
+    output_bucket
+}
+
+/// Deposits the tokens in `donation_bucket` into `pool`, their own pool, to the benefit of its liquidity providers.
+/// If that token is in shortage, the target ratio in `state` is updated so that the donation adds to the target as
+/// well as to the actual reserves.
+///
+/// # Panics
+/// If `donation_bucket` doesn't hold `token_address`, the pool's own token.
+pub fn donate_to_own_pool(
+    state: &mut PairState,
+    pool: &mut Global<TwoResourcePool>,
+    token_address: ResourceAddress,
+    donation_bucket: Bucket,
+    donation_is_quote: bool,
+) {
+    assert!(donation_bucket.resource_address() == token_address, "Wrong token");
+
+    if state.in_shortage(donation_is_quote) {
+        let (actual, _surplus) = pool_reserves(pool);
+        let donation_amount = donation_bucket.amount();
+        let new_target = state.target_ratio * actual + donation_amount;
+        state.target_ratio = new_target / (actual + donation_amount);
+    }
+
+    pool.protected_deposit(donation_bucket.as_fungible());
+}
+
+/// Returns `bucket` if it holds anything, and drops it otherwise.
+pub fn non_empty(bucket: Bucket) -> Option<Bucket> {
+    match bucket.is_empty() {
+        true => {
+            bucket.drop_empty();
+            None
+        },
+        false => Some(bucket),
+    }
+}
+
+/// Rounds an amount entering a pool, in favour of the pool.
+pub fn round_in(amount: Decimal, divisibility: u8) -> Decimal {
+    amount.checked_round(divisibility, RoundingMode::AwayFromZero).unwrap()
+}
+
+/// Rounds an amount leaving a pool, in favour of the pool.
+pub fn round_out(amount: Decimal, divisibility: u8) -> Decimal {
+    amount.checked_round(divisibility, RoundingMode::ToZero).unwrap()
+}
+
+/// The weight of the old value in the price filter at time `now`: `decay_factor` to the power of the whole minutes
+/// since `last_outgoing`.
+pub fn filter_factor(decay_factor: Decimal, last_outgoing: i64, now: i64) -> Decimal {
+    let minutes = (now - last_outgoing).max(0) / 60;
+    Decimal::checked_powi(&decay_factor, minutes).unwrap()
+}
 
 /// Helper function `deposit_to_pool` enables a deposit transaction to occur from a `bucket` to the `pool`. The
 /// deposit is only carried out if the `amount` exceeds zero. 
@@ -33,14 +245,13 @@ pub fn withdraw_from_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucke
 }
 
 /// Sets the LP token metadata of a freshly instantiated pool and hands ownership of both the pool and its
-/// LP token to `owner_role`. Requires the pool to still be owned by this package (see `instantiate_pair` of
-/// either pair blueprint).
+/// LP token to `owner_role`. Requires the pool to still be owned by this package (see `create_pools`).
 ///
 /// # Arguments
 /// * `pool: &Global<TwoResourcePool>` - The pool whose LP token is to be configured.
 /// * `symbol: &str` - Symbol for the LP token.
 /// * `owner_role: &OwnerRole` - The final owner of the pool and its LP token.
-pub fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
+fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
     let lp_address: GlobalAddress = pool.get_metadata("pool_unit")
         .expect("Invalid pool_unit metadata")
         .expect("Missing pool_unit metadata");
