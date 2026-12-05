@@ -53,7 +53,7 @@ fn swaps_base_to_quote() -> Result<(), RuntimeError> {
     | -> Result<(), RuntimeError> {
         let _swap = pair.swap(base_bucket.take(dec!(500), &mut env)?, &mut env)?;
 
-        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
+        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool, _) = 
             env.with_component_state::<(
                 PairConfig,
                 PairState,
@@ -62,7 +62,8 @@ fn swaps_base_to_quote() -> Result<(), RuntimeError> {
                 u8,
                 u8,
                 ComponentAddress,
-                ComponentAddress
+                ComponentAddress,
+                PauseState,
             ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(2), "Reference price shouldn't change");
@@ -84,7 +85,7 @@ fn swaps_quote_to_base() -> Result<(), RuntimeError> {
     | -> Result<(), RuntimeError> {
         let (_output, _) = pair.swap(quote_bucket.take(dec!(2000), &mut env)?, &mut env)?;
 
-        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
+        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool, _) = 
             env.with_component_state::<(
                 PairConfig,
                 PairState,
@@ -93,7 +94,8 @@ fn swaps_quote_to_base() -> Result<(), RuntimeError> {
                 u8,
                 u8,
                 ComponentAddress,
-                ComponentAddress
+                ComponentAddress,
+                PauseState,
             ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(2), "Reference price shouldn't change");

@@ -67,10 +67,10 @@ fn full_state_cycle_with_exact_math() -> Result<(), RuntimeError> {
         assert!(output4.amount(&mut env)? == dec!(3000), "Output 4 should be 3000 quote");
 
         // Verify final state: back to equilibrium with no accumulated errors
-        let (_, state, _, _, _, _, _, _) =
+        let (_, state, _, _, _, _, _, _, _) =
             env.with_component_state::<(
                 PairConfig, PairState, ResourceAddress, ResourceAddress,
-                u8, u8, ComponentAddress, ComponentAddress
+                u8, u8, ComponentAddress, ComponentAddress, PauseState,
             ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "p0 should remain 1 after full cycle");

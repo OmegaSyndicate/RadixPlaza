@@ -68,7 +68,8 @@ impl PairState {
 }
 
 /// `PairConfig` is a struct capturing various configuration parameters that define the behaviour of a PlazaPair.
-/// These settings are fixed at instantiation of each pair. They determine the degree of liquidity concentration,
+/// These settings are fixed at instantiation of each pair, except for the fee, which
+/// the owner can update. They determine the degree of liquidity concentration,
 /// the level of the trading fee and the decay factor of the filter with which the bid-ask spread is closed.
 ///
 /// # Fields
@@ -90,6 +91,17 @@ pub struct PairConfig {
     pub fee: Decimal,
     /// Represents the price filter decay factor per minute.
     pub decay_factor: Decimal,
+}
+
+/// `PauseState` records which user actions have been paused by the owner or the guardian.
+///
+/// Removing liquidity can never be paused: liquidity providers can always withdraw, so a pause can never trap funds.
+#[derive(ScryptoSbor, Copy, Clone, PartialEq, Eq, Debug, Default)]
+pub struct PauseState {
+    /// Whether `swap` is paused. `quote` keeps working, so a paused pair can still be priced.
+    pub swaps: bool,
+    /// Whether deposits are paused: `add_liquidity`, and the public `donate_to_pool` of a `PlazaStablePair`.
+    pub deposits: bool,
 }
 
 /// `TradeAllocation` is a struct representing the amount of change in tokens 

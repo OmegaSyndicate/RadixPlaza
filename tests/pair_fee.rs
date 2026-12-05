@@ -55,7 +55,7 @@ fn applies_fee_to_swap() -> Result<(), RuntimeError> {
         let output_amount = output.amount(&mut env)?;
         assert!(output_amount == dec!(2450), "Incorrect output amount");
 
-        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
+        let (_config, state, _base_address, _quote_address, _bdiv, _qdiv, _base_pool, _quote_pool, _) = 
             env.with_component_state::<(
                 PairConfig,
                 PairState,
@@ -64,7 +64,8 @@ fn applies_fee_to_swap() -> Result<(), RuntimeError> {
                 u8,
                 u8,
                 ComponentAddress,
-                ComponentAddress
+                ComponentAddress,
+                PauseState,
             ), _, _, _>(*pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(state.p0 == dec!(1), "Reference price shouldn't change");

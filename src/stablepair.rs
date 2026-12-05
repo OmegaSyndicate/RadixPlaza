@@ -25,7 +25,7 @@ fn equilibrium_state(last_outgoing: i64) -> PairState {
 }
 
 #[blueprint]
-#[events(PairCreatedEvent, SwapEvent, AddLiquidityEvent, RemoveLiquidityEvent)]
+#[events(PairCreatedEvent, SwapEvent, AddLiquidityEvent, RemoveLiquidityEvent, FeeUpdatedEvent, PauseUpdatedEvent)]
 mod stablepair {
     enable_package_royalties! {
         instantiate_pair => Free;
@@ -38,10 +38,18 @@ mod stablepair {
         get_pools => Free;
         swap => _SWAP_ROYALTY;
         donate_to_pool => Free;
+        get_pause_state => Free;
         update_fee => Free;
+        pause_swaps => Free;
+        pause_deposits => Free;
+        unpause_swaps => Free;
+        unpause_deposits => Free;
     }
 
     enable_method_auth! {
+        roles {
+            guardian => updatable_by: [OWNER];
+        },
         methods {
             add_liquidity => PUBLIC;
             remove_liquidity => PUBLIC;
@@ -52,7 +60,12 @@ mod stablepair {
             get_pools => PUBLIC;
             swap => PUBLIC;
             donate_to_pool => PUBLIC;
+            get_pause_state => PUBLIC;
             update_fee => restrict_to: [OWNER];
+            pause_swaps => restrict_to: [guardian, OWNER];
+            pause_deposits => restrict_to: [guardian, OWNER];
+            unpause_swaps => restrict_to: [OWNER];
+            unpause_deposits => restrict_to: [OWNER];
         }
     }
 
@@ -89,6 +102,8 @@ mod stablepair {
         base_pool: Global<TwoResourcePool>,
         /// Represents a pool that primarily holds quote tokens plus potentially some base tokens held in their place.
         quote_pool: Global<TwoResourcePool>,
+        /// Which user actions are currently paused.
+        paused: PauseState,
     }
 
     impl PlazaStablePair {
@@ -137,9 +152,17 @@ mod stablepair {
                 quote_divisibility,
                 base_pool,
                 quote_pool,
+                paused: PauseState::default(),
             }
             .instantiate()
             .prepare_to_globalize(owner_role)
+            .roles(pair_roles())
+            .metadata(pair_metadata(
+                base_address,
+                quote_address,
+                "Stable Pair",
+                "DefiPlaza trading pair for two tokens pegged one to one",
+            ))
             .with_address(address_reservation)
             .globalize()
         }
@@ -168,6 +191,7 @@ mod stablepair {
             input_bucket: Bucket,
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
+            assert_deposits_open(&self.paused);
             let is_quote = input_bucket.resource_address() == self.quote_address;
             let (mut pool, counter_address) = match is_quote {
                 true => (self.quote_pool, self.base_address),
@@ -209,6 +233,7 @@ mod stablepair {
         ///
         /// * A `SwapEvent` is emitted.
         pub fn swap(&mut self, mut input_bucket: Bucket) -> (Bucket, Option<Bucket>) {
+            assert_swaps_open(&self.paused);
             assert!(input_bucket.amount() > ZERO, "Empty input bucket");
 
             let input_amount = input_bucket.amount();
@@ -229,7 +254,7 @@ mod stablepair {
             // Adjust pair state and donate the fee
             self.state = new_state;
             if fee > ZERO {
-                self.donate_to_pool(output_bucket.take(fee), !input_is_quote);
+                self.donate(output_bucket.take(fee), !input_is_quote);
             }
             assert!(output_bucket.amount() == output_amount, "Something doesn't add up");
 
@@ -245,8 +270,16 @@ mod stablepair {
         /// * `donation_is_quote` - Whether these are quote (true) or base (false) tokens.
         ///
         /// # Panics
-        /// If the tokens in `donation_bucket` don't match `donation_is_quote`.
+        /// * If the tokens in `donation_bucket` don't match `donation_is_quote`.
+        /// * If deposits are paused.
         pub fn donate_to_pool(&mut self, donation_bucket: Bucket, donation_is_quote: bool) {
+            assert_deposits_open(&self.paused);
+            self.donate(donation_bucket, donation_is_quote);
+        }
+
+        /// Donates to the pool of the donated token, unconditionally: `donate_to_pool` for donors and `swap` for the
+        /// fee, which keeps swapping possible while deposits are paused.
+        fn donate(&mut self, donation_bucket: Bucket, donation_is_quote: bool) {
             let (address, mut pool) = match donation_is_quote {
                 true => (self.quote_address, self.quote_pool),
                 false => (self.base_address, self.base_pool),
@@ -415,13 +448,57 @@ mod stablepair {
             (self.base_pool, self.quote_pool)
         }
 
+        /// Returns the pause state of the pair.
+        pub fn get_pause_state(&self) -> PauseState {
+            self.paused
+        }
+
         /// Updates the trading fee. Restricted to the owner.
         ///
         /// # Panics
         /// If `new_fee` is negative or not below `ONE_TENTH`.
+        ///
+        /// # Events
+        /// * A `FeeUpdatedEvent` is emitted.
         pub fn update_fee(&mut self, new_fee: Decimal) {
-            validate_fee(new_fee);
-            self.config.fee = new_fee;
+            update_fee(&mut self.config, new_fee);
+        }
+
+        /// Pauses `swap`. Allowed to the guardian and the owner; only the owner can unpause.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn pause_swaps(&mut self) {
+            self.paused.swaps = true;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Pauses deposits (see `PauseState`). Allowed to the guardian and the owner; only the owner can unpause.
+        /// Removing liquidity is never paused.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn pause_deposits(&mut self) {
+            self.paused.deposits = true;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Resumes `swap`. Restricted to the owner.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn unpause_swaps(&mut self) {
+            self.paused.swaps = false;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Resumes deposits. Restricted to the owner.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn unpause_deposits(&mut self) {
+            self.paused.deposits = false;
+            emit_pause_event(&self.paused);
         }
     }
 }
