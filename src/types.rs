@@ -46,6 +46,27 @@ pub struct PairState {
     pub last_out_spot: Decimal,
 }
 
+impl PairState {
+    /// The state at equilibrium with reference price `p0`: no shortage, and the spot price back at `p0`.
+    pub fn equilibrium(p0: Decimal, last_outgoing: i64) -> Self {
+        PairState {
+            p0,
+            shortage: Shortage::Equilibrium,
+            target_ratio: Decimal::one(),
+            last_outgoing,
+            last_out_spot: p0,
+        }
+    }
+
+    /// Whether the quote token (`is_quote` true) or the base token (false) is in shortage.
+    pub fn in_shortage(&self, is_quote: bool) -> bool {
+        self.shortage == match is_quote {
+            true => Shortage::QuoteShortage,
+            false => Shortage::BaseShortage,
+        }
+    }
+}
+
 /// `PairConfig` is a struct capturing various configuration parameters that define the behaviour of a PlazaPair.
 /// These settings are fixed at instantiation of each pair. They determine the degree of liquidity concentration,
 /// the level of the trading fee and the decay factor of the filter with which the bid-ask spread is closed.
