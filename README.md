@@ -70,7 +70,7 @@ $$p = p_0 \left( 1 + k \left( \frac{T^2}{A^2} - 1 \right) \right)$$
 
 and the counter tokens the pool holds in place of the missing `T − A` are
 
-$$\Delta Q = p_0 \,(T - A) \left( 1 + k \, \frac{T - A}{A} \right)$$
+$$\Delta Q = p_0 (T - A) \left( 1 + k \frac{T - A}{A} \right)$$
 
 `k = 1` behaves like a constant-product pool; `k → 0` approaches constant-sum (all liquidity concentrated
 at `p0`). `k > 1` spreads liquidity even more thinly than constant product.
@@ -98,9 +98,10 @@ made worse off by this: the shift is paid for by the extra tokens.
 To stop that from being gamed, prices are filtered over time. After every outgoing trade the spot price
 it reached (`last_out_spot`) is remembered, and on later trades
 
-$$\text{factor} = \text{decay\_factor}^{\,\text{whole minutes since the last outgoing trade}}$$
+$$\text{factor} = d^{m}$$
 
-blends the old values with the current ones: both the reference price
+where `d` is the configured `decay_factor` and `m` the number of whole minutes since the last outgoing
+trade. This factor blends the old values with the current ones: both the reference price
 (`factor · p0 + (1 − factor) · p_fit`) and the spot price the outgoing curve starts from
 (`factor · last_out_spot + (1 − factor) · incoming spot`). An outgoing trade therefore opens a bid-ask
 spread that closes gradually instead of instantly — a sandwich attacker would have to buy back at the
