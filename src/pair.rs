@@ -368,18 +368,26 @@ mod plazapair {
                     false => ONE / new_state.last_out_spot,
                 };
 
-                // Calibrate outgoing price curve to filtered spot price.
+                // Anchor the outgoing curve at the filtered spot price by finding its virtual target at the filtered
+                // reference price. Mathematically the filtered spot is never below `p_ref`: both are blended with the
+                // same factor, the last outgoing spot sits on a curve anchored at the stored `p0`, and the incoming
+                // spot is at least `p_ref_ss`. The clamp only absorbs Decimal rounding, e.g. right after crossing
+                // equilibrium, where `factor * p_ref + (1 - factor) * p_ref` can come out an atto below `p_ref`.
                 let incoming_spot = calc_spot(p_ref_ss, new_state.target_ratio, self.config.k_in);
                 let outgoing_spot = factor * last_outgoing_spot + (ONE - factor) * incoming_spot;
-                let virtual_p_ref = calc_p0_from_spot(outgoing_spot, new_state.target_ratio, self.config.k_out);
+                let virtual_target = calc_target_from_spot(
+                    outgoing_spot.max(p_ref),
+                    p_ref,
+                    actual,
+                    self.config.k_out,
+                );
 
                 // Calculate output amount based on outgoing curve
-                let target = actual * new_state.target_ratio;
                 let outgoing_amount = calc_outgoing(
                     input_amount - amount_traded,
-                    target,
+                    virtual_target,
                     actual,
-                    virtual_p_ref,
+                    p_ref,
                     self.config.k_out,
                 );
 
@@ -399,20 +407,18 @@ mod plazapair {
                 };
                 amount_traded = input_amount;
 
-                // Update pair state variables. Target stays the same, but ratio needs to be updated.
+                // Update pair state variables. The real target stays the same, so its ratio grows. This is what lets
+                // the reference price drift: the sparser outgoing curve leaves more surplus than the incoming curve
+                // would for this target, so refitting the incoming curve on the next trade yields a shifted
+                // `p_ref_ss`. (Refitting the target at `p_ref` instead, as `PlazaStablePair` does, would freeze p0.)
+                // The virtual target only serves to record the spot price reached on the outgoing curve.
+                let target = actual * new_state.target_ratio;
+                let new_out_spot = calc_spot(p_ref, virtual_target / new_actual, self.config.k_out);
                 new_state.last_outgoing = t;
                 new_state.target_ratio = target / new_actual;
                 (new_state.shortage, new_state.last_out_spot, new_state.p0) = match pool == &self.base_pool {
-                    true => (
-                        Shortage::BaseShortage,
-                        calc_spot(virtual_p_ref, new_state.target_ratio, self.config.k_out),
-                        p_ref,
-                    ),
-                    false => (
-                        Shortage::QuoteShortage,
-                        ONE / calc_spot(virtual_p_ref, new_state.target_ratio, self.config.k_out),
-                        ONE / p_ref,
-                    ),
+                    true => (Shortage::BaseShortage, new_out_spot, p_ref),
+                    false => (Shortage::QuoteShortage, ONE / new_out_spot, ONE / p_ref),
                 };
             }
 
