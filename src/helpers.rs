@@ -23,6 +23,68 @@ pub fn validate_fee(fee: Decimal) {
     assert!(fee >= ZERO && fee < ONE_TENTH, "Invalid fee level");
 }
 
+/// Sets the trading fee in `config` to `new_fee` and emits a `FeeUpdatedEvent`.
+///
+/// # Panics
+/// If `new_fee` is negative or not below `ONE_TENTH`.
+pub fn update_fee(config: &mut PairConfig, new_fee: Decimal) {
+    validate_fee(new_fee);
+    Runtime::emit_event(FeeUpdatedEvent { old_fee: config.fee, new_fee });
+    config.fee = new_fee;
+}
+
+/// Emits a `PauseUpdatedEvent` with the pause state `paused`, after a pause or unpause. These are idempotent: setting
+/// a flag that is already set is allowed, and emits the event all the same.
+pub fn emit_pause_event(paused: &PauseState) {
+    Runtime::emit_event(PauseUpdatedEvent { swaps_paused: paused.swaps, deposits_paused: paused.deposits });
+}
+
+/// Asserts that swaps are not paused.
+pub fn assert_swaps_open(paused: &PauseState) {
+    assert!(!paused.swaps, "Swaps are paused");
+}
+
+/// Asserts that deposits are not paused.
+pub fn assert_deposits_open(paused: &PauseState) {
+    assert!(!paused.deposits, "Deposits are paused");
+}
+
+/// The component metadata of a pair: a name built from the token symbols, a description, tags and links. All entries
+/// are updatable, and the metadata roles fall back to the owner, so the owner can change them and add more (notably
+/// `dapp_definition`, which has to point at the dApp definition account of the network the pair is deployed on).
+pub fn pair_metadata(
+    base_address: ResourceAddress,
+    quote_address: ResourceAddress,
+    kind: &str,
+    description: &str,
+) -> ModuleConfig<MetadataInit> {
+    let name = match (token_symbol(base_address), token_symbol(quote_address)) {
+        (Some(base), Some(quote)) => format!("DefiPlaza {}/{} {}", base, quote, kind),
+        _ => format!("DefiPlaza {}", kind),
+    };
+    metadata! {
+        init {
+            "name" => name, updatable;
+            "description" => description.to_owned(), updatable;
+            "tags" => vec!["defiplaza".to_owned(), "dex".to_owned(), "amm".to_owned()], updatable;
+            "info_url" => Url::of(PAIR_INFO_URL), updatable;
+            "icon_url" => Url::of(LP_ICON_URL), updatable;
+        }
+    }
+}
+
+/// The `symbol` metadata of a token, if it has one.
+fn token_symbol(address: ResourceAddress) -> Option<String> {
+    ResourceManager::from(address).get_metadata::<_, String>("symbol").ok().flatten()
+}
+
+/// The initial role assignment of a pair: no guardian until the owner sets one with `SET_ROLE`.
+pub fn pair_roles() -> RoleAssignmentInit {
+    let mut roles = RoleAssignmentInit::new();
+    roles.define_role(GUARDIAN_ROLE, rule!(deny_all));
+    roles
+}
+
 /// Reads the divisibility of the base and quote tokens and asserts that both are at least 6.
 pub fn token_divisibilities(base_address: ResourceAddress, quote_address: ResourceAddress) -> (u8, u8) {
     let base_divisibility = ResourceManager::from(base_address).resource_type().divisibility().unwrap();

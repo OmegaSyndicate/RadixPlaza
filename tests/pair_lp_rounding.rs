@@ -24,6 +24,7 @@ type PairStateTuple = (
     u8,
     ComponentAddress,
     ComponentAddress,
+    PauseState,
 );
 
 const CONFIG: PairConfig = PairConfig {
@@ -105,7 +106,7 @@ impl AnyPair {
 
     /// (base_pool, quote_pool)
     fn pools(&self, env: &mut DefaultTestEnvironment) -> (ComponentAddress, ComponentAddress) {
-        let (_, _, _, _, _, _, base_pool, quote_pool) = self.state(env);
+        let (_, _, _, _, _, _, base_pool, quote_pool, _) = self.state(env);
         (base_pool, quote_pool)
     }
 

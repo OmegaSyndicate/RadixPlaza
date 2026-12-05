@@ -18,6 +18,7 @@ type StableState = (
     u8,
     ComponentAddress,
     ComponentAddress,
+    PauseState,
 );
 
 struct Setup {
@@ -75,7 +76,7 @@ fn get_metadata(env: &mut DefaultTestEnvironment, address: GlobalAddress, key: &
 fn deploys_with_lp_metadata_and_badge_owner() -> Result<(), RuntimeError> {
     let mut s = publish_and_setup()?;
     let pair = instantiate(&mut s)?;
-    let (config, st, _, _, bdiv, qdiv, base_pool, quote_pool) = state(&mut s, pair);
+    let (config, st, _, _, bdiv, qdiv, base_pool, quote_pool, _) = state(&mut s, pair);
 
     assert!(config == STABLE_CONFIG);
     assert!(st.shortage == Shortage::Equilibrium && st.p0 == dec!(1) && st.target_ratio == dec!(1));

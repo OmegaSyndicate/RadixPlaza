@@ -6,7 +6,7 @@ use crate::helpers::*;
 use crate::types::*;
 
 #[blueprint]
-#[events(SwapEvent, AddLiquidityEvent, RemoveLiquidityEvent)]
+#[events(SwapEvent, AddLiquidityEvent, RemoveLiquidityEvent, FeeUpdatedEvent, PauseUpdatedEvent)]
 mod plazapair {
     enable_package_royalties! {
         instantiate_pair => Free;
@@ -14,12 +14,41 @@ mod plazapair {
         remove_liquidity => Free;
         quote => Free;
         get_state => Free;
+        get_config => Free;
         get_tokens => Free;
         get_pools => Free;
         swap => _SWAP_ROYALTY;
+        get_pause_state => Free;
+        update_fee => Free;
+        pause_swaps => Free;
+        pause_deposits => Free;
+        unpause_swaps => Free;
+        unpause_deposits => Free;
     }
 
-    /// `PlazaPair` struct represents a liquidity pair with fixed configuration
+    enable_method_auth! {
+        roles {
+            guardian => updatable_by: [OWNER];
+        },
+        methods {
+            add_liquidity => PUBLIC;
+            remove_liquidity => PUBLIC;
+            quote => PUBLIC;
+            get_state => PUBLIC;
+            get_config => PUBLIC;
+            get_tokens => PUBLIC;
+            get_pools => PUBLIC;
+            swap => PUBLIC;
+            get_pause_state => PUBLIC;
+            update_fee => restrict_to: [OWNER];
+            pause_swaps => restrict_to: [guardian, OWNER];
+            pause_deposits => restrict_to: [guardian, OWNER];
+            unpause_swaps => restrict_to: [OWNER];
+            unpause_deposits => restrict_to: [OWNER];
+        }
+    }
+
+    /// `PlazaPair` struct represents a liquidity pair with a fixed curve configuration
     ///
     /// ## Description
     ///
@@ -46,6 +75,8 @@ mod plazapair {
         base_pool: Global<TwoResourcePool>,
         /// Represents a pool that primarily holds quote tokens plus potentially some base tokens held in their place.  
         quote_pool: Global<TwoResourcePool>,
+        /// Which user actions are currently paused.
+        paused: PauseState,
     }
 
     impl PlazaPair {
@@ -101,9 +132,12 @@ mod plazapair {
                 quote_divisibility,
                 base_pool,
                 quote_pool,
+                paused: PauseState::default(),
             }
             .instantiate()
             .prepare_to_globalize(owner_role)
+            .roles(pair_roles())
+            .metadata(pair_metadata(base_address, quote_address, "Pair", "DefiPlaza trading pair"))
             .with_address(address_reservation)
             .globalize()
         }
@@ -139,6 +173,7 @@ mod plazapair {
             input_bucket: Bucket,
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
+            assert_deposits_open(&self.paused);
             let is_quote = input_bucket.resource_address() == self.quote_address;
             let (mut pool, counter_address) = match is_quote {
                 true => (self.quote_pool, self.base_address),
@@ -193,6 +228,8 @@ mod plazapair {
         ///  * The 'input_bucket' is found empty.
         ///  * The calculated output token amount is not equal to the actual token amount in the 'output_bucket'.
         pub fn swap(&mut self, mut input_bucket: Bucket) -> (Bucket, Option<Bucket>) {
+            assert_swaps_open(&self.paused);
+
             // Ensure the input bucket isn't empty
             assert!(input_bucket.amount() > ZERO, "Empty input bucket");
 
@@ -444,6 +481,11 @@ mod plazapair {
             self.state
         }
 
+        /// Returns the configuration of the pair.
+        pub fn get_config(&self) -> PairConfig {
+            self.config
+        }
+
         /// Returns the pool components holding the base and quote liquidity
         ///
         /// # Returns
@@ -460,6 +502,59 @@ mod plazapair {
         /// * `quote_pool: Global<TwoResourcePool>` - Pool containing quote LP liquidity.
         pub fn get_pools(&self) -> (Global<TwoResourcePool>, Global<TwoResourcePool>) {
             (self.base_pool, self.quote_pool)
+        }
+
+        /// Returns the pause state of the pair.
+        pub fn get_pause_state(&self) -> PauseState {
+            self.paused
+        }
+
+        /// Updates the trading fee. Restricted to the owner.
+        ///
+        /// # Panics
+        /// If `new_fee` is negative or not below `ONE_TENTH`.
+        ///
+        /// # Events
+        /// * A `FeeUpdatedEvent` is emitted.
+        pub fn update_fee(&mut self, new_fee: Decimal) {
+            update_fee(&mut self.config, new_fee);
+        }
+
+        /// Pauses `swap`. Allowed to the guardian and the owner; only the owner can unpause.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn pause_swaps(&mut self) {
+            self.paused.swaps = true;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Pauses deposits (see `PauseState`). Allowed to the guardian and the owner; only the owner can unpause.
+        /// Removing liquidity is never paused.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn pause_deposits(&mut self) {
+            self.paused.deposits = true;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Resumes `swap`. Restricted to the owner.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn unpause_swaps(&mut self) {
+            self.paused.swaps = false;
+            emit_pause_event(&self.paused);
+        }
+
+        /// Resumes deposits. Restricted to the owner.
+        ///
+        /// # Events
+        /// * A `PauseUpdatedEvent` is emitted.
+        pub fn unpause_deposits(&mut self) {
+            self.paused.deposits = false;
+            emit_pause_event(&self.paused);
         }
 
         /// Determines the liquidity pool to be used and its affiliated target ratio based on the current pair state 

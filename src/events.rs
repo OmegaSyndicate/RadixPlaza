@@ -28,3 +28,17 @@ pub struct PairCreatedEvent {
     pub quote_address: ResourceAddress,
     pub config: PairConfig,
 }
+
+/// Emitted when the owner changes the trading fee.
+#[derive(ScryptoSbor, ScryptoEvent)]
+pub struct FeeUpdatedEvent {
+    pub old_fee: Decimal,
+    pub new_fee: Decimal,
+}
+
+/// Emitted whenever the owner or the guardian pauses or unpauses an action, with the resulting pause state.
+#[derive(ScryptoSbor, ScryptoEvent)]
+pub struct PauseUpdatedEvent {
+    pub swaps_paused: bool,
+    pub deposits_paused: bool,
+}

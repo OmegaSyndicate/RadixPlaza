@@ -48,7 +48,7 @@ fn deploys_healthy() -> Result<(), RuntimeError> {
             &mut env,
         )?;
 
-        let (config, state, base_address, quote_address, _bdiv, _qdiv, _base_pool, _quote_pool) = 
+        let (config, state, base_address, quote_address, _bdiv, _qdiv, _base_pool, _quote_pool, _) = 
             env.with_component_state::<(
                 PairConfig,
                 PairState,
@@ -57,7 +57,8 @@ fn deploys_healthy() -> Result<(), RuntimeError> {
                 u8,
                 u8,
                 ComponentAddress,
-                ComponentAddress
+                ComponentAddress,
+                PauseState,
             ), _, _, _>(pair, |state, _| state.clone()).expect("Error reading state");
 
         assert!(config == REF_CONFIG, "Config error");
@@ -100,7 +101,7 @@ fn sets_lp_metadata_and_owner() -> Result<(), RuntimeError> {
             &mut env,
         )?;
 
-        let (_, _, _, _, _, _, base_pool, quote_pool) =
+        let (_, _, _, _, _, _, base_pool, quote_pool, _) =
             env.with_component_state::<(
                 PairConfig,
                 PairState,
@@ -109,7 +110,8 @@ fn sets_lp_metadata_and_owner() -> Result<(), RuntimeError> {
                 u8,
                 u8,
                 ComponentAddress,
-                ComponentAddress
+                ComponentAddress,
+                PauseState,
             ), _, _, _>(pair, |state, _| state.clone()).expect("Error reading state");
 
         let icon = MetadataValue::Url(UncheckedUrl::of(
