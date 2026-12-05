@@ -35,8 +35,8 @@ pub fn calc_target_ratio(p0: Decimal, actual: Decimal, surplus: Decimal, k: Deci
 }
 
 /// Computes the target amount of tokens at equilibrium for which the Dodo price curve through the given actual
-/// reserves has the given spot price. This is the inverse of `calc_spot` with respect to the target, and anchors a
-/// curve at a fixed reference price (where `calc_p0_from_spot` instead anchors it at a fixed target).
+/// reserves has the given spot price. This is the inverse of `calc_spot` with respect to the target, and is how both
+/// blueprints anchor their outgoing curve: at a given reference price, through the given spot price.
 ///
 /// ### Parameters
 /// * `p_spot`: The spot price of the token. Must be at least `p0`, or the function will panic.
@@ -89,37 +89,6 @@ pub fn calc_spot(p0: Decimal, target_ratio: Decimal, k: Decimal) -> Decimal {
 
     let ratio2 = target_ratio * target_ratio;
     (ONE + k * (ratio2 - ONE)) * p0
-}
-
-/// Computes the reference (equilibrium) token price based on the trading curve and provided spot price. 
-/// This is accomplished by rearranging the Dodo spot price curve equation to solve for the initial price.
-///
-/// ### Parameters
-/// * `p_spot`: The spot price of the token. It is expected to be a Decimal greater than ZERO or else, the function
-///    will panic.
-/// * `target_ratio`: The ratio between the target amount and the actual amount of tokens. The function will panic
-///    if this value is not a Decimal greater than or equal to ONE.
-/// * `k`: The liquidity concentration parameter. This value should be a Decimal in the range MIN_K to ONE
-///    inclusively, otherwise, the function will panic. Lower values of k represent higher concentration.
-///
-/// ### Function Equation
-/// The calculation is based on the following rearranged equation:
-/// ratio2 = target_ratio * target_ratio,
-/// p0 (initial price) = p_spot / (1 + k * (ratio2 - 1)).
-///
-/// ### Returns
-/// A `Decimal` defining the computed initial price.
-///
-/// ### Panics
-/// There can be panic situations if any of the input conditions are not met or there's a potential overflow due
-/// to unrealistic inputs.
-pub fn calc_p0_from_spot(p_spot: Decimal, target_ratio: Decimal, k: Decimal) -> Decimal {
-    assert!(p_spot > ZERO, "Invalid p_spot");
-    assert!(target_ratio >= ONE, "Invalid target ratio");
-    assert!(k >= MIN_K, "Invalid k");
-
-    let ratio2 = target_ratio * target_ratio;
-    p_spot / (ONE + k * (ratio2 - ONE))
 }
 
 /// Computes the initial token price using other parameters of the trading curve, 

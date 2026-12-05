@@ -64,10 +64,11 @@ mod stablepair {
     ///
     /// * The equilibrium price `p0` is fixed at `PEG`. It is never re-estimated from the reserves, so there is no
     ///   filtered reference price either: only the spot price after an outgoing trade is filtered.
-    /// * The outgoing (away from equilibrium) curve is anchored differently. `PlazaPair` keeps the target and
-    ///   derives a virtual reference price for which the curve passes through the filtered spot price. With the
-    ///   price fixed, this pair instead keeps the reference price at `PEG` and derives a virtual target. After an
-    ///   outgoing trade, the stored target ratio is the one that puts the reserves on the incoming curve.
+    /// * Both pairs anchor the outgoing (away from equilibrium) curve by deriving a virtual target for which it
+    ///   passes through the filtered spot price, at the reference price: `PEG` here, the filtered `p_ref` in
+    ///   `PlazaPair`. They differ in what they store afterwards. `PlazaPair` keeps its real target, which is what
+    ///   lets its reference price drift; this pair stores the target ratio that puts the reserves on the incoming
+    ///   curve at `PEG`.
     ///
     /// The rest is unchanged: base and quote liquidity are tracked in two separate pools, the fee is taken from the
     /// output and donated back to the pool, and `quote` computes the whole trade so that `swap` only applies it.
