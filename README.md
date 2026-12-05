@@ -40,16 +40,25 @@ Every pair owns two native Radix `TwoResourcePool` components, each with its own
 ```mermaid
 flowchart LR
     T([Trader]) -- swap --> P[PlazaPair / PlazaStablePair]
-    P --- B["base pool<br/>(base, quote)<br/>LP: BASELP"]
-    P --- Q["quote pool<br/>(quote, base)<br/>LP: QUOTELP"]
-    LB([Base LPs]) -- add / remove --> B
-    LQ([Quote LPs]) -- add / remove --> Q
+    LB([Base LPs]) -- add / remove --> P
+    LQ([Quote LPs]) -- add / remove --> P
+    P -- manages --> B["base pool<br/>(base, quote)<br/>LP: BASELP"]
+    P -- manages --> Q["quote pool<br/>(quote, base)<br/>LP: QUOTELP"]
+    LB -. redeem directly .-> B
+    LQ -. redeem directly .-> Q
 ```
 
 The **base pool** holds base tokens provided by base LPs. When traders buy base tokens out of it, it
 holds the quote tokens they paid *in place of* the base tokens it is short. The **quote pool** mirrors
 this for quote tokens. At any time at most one of the two is in **shortage**; the other is complete.
 LPs of the complete side carry no impermanent loss at all.
+
+The pools are managed by the pair: their pool-manager role requires the pair component's global caller
+badge, so only the pair can contribute to them or move tokens in and out. Liquidity is therefore always
+**added through the pair** (`add_liquidity`), which also enforces co-liquidity for a pool in shortage
+and corrects the native pool's rounding on contributions. LP tokens can be **redeemed either through the
+pair** (`remove_liquidity`) **or directly on the pool**, because a native pool's `redeem` is public; both
+return exactly the same tokens.
 
 ### The price curve
 
@@ -197,8 +206,8 @@ Both blueprints:
 |---|---|---|
 | `swap(input: Bucket)` | `(Bucket, Option<Bucket>)` | Trades base for quote or quote for base, depending on the input. Returns the output (net of fee) and any input that could not be traded for lack of liquidity. |
 | `quote(input_amount: Decimal, input_is_quote: bool)` | `(Decimal, Decimal, Decimal, TradeAllocation, PairState)` | Read-only preview of a swap: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade. |
-| `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any unused input. |
-| `remove_liquidity(lp: Bucket, is_quote: bool)` | `(Bucket, Bucket)` | Redeems base-pool (`is_quote = false`) or quote-pool LP tokens. Returns the pool's own tokens and the counter tokens it held in their place. |
+| `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any unused input. The only way to add liquidity: the pools accept contributions from the pair alone. |
+| `remove_liquidity(lp: Bucket, is_quote: bool)` | `(Bucket, Bucket)` | Redeems base-pool (`is_quote = false`) or quote-pool LP tokens. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
 | `get_state()` | `PairState` | Current trading state. |
 | `get_tokens()` | `(ResourceAddress, ResourceAddress)` | Base and quote token addresses. |
 | `get_pools()` | `(Global<TwoResourcePool>, Global<TwoResourcePool>)` | Base and quote pools (their `pool_unit` metadata holds the LP token address). |
