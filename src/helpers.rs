@@ -6,6 +6,7 @@
 use scrypto::prelude::*;
 use crate::constants::*;
 use crate::events::*;
+use crate::math::*;
 use crate::types::*;
 
 /// Asserts that `config` is in range for a pair whose `k_in` may go down to `min_k_in`.
@@ -481,32 +482,15 @@ pub fn contribute_to_pool(
     (lp_bucket, change)
 }
 
-/// Exact check that `reserve_after / supply_after >= reserve_before / supply_before`. A product of two `Decimal`s
-/// (18 decimals each) fits exactly in a `PreciseDecimal` (36 decimals), so no rounding is involved.
+/// Exact check that `reserve_after / supply_after >= reserve_before / supply_before`, cross-multiplied in attos.
 fn lp_backing_preserved(reserve_before: Decimal, reserve_after: Decimal, supply_before: Decimal, supply_after: Decimal) -> bool {
-    let lhs = PreciseDecimal::from(reserve_after)
-        .checked_mul(PreciseDecimal::from(supply_before))
-        .expect("Overflow in LP backing check");
-    let rhs = PreciseDecimal::from(reserve_before)
-        .checked_mul(PreciseDecimal::from(supply_after))
-        .expect("Overflow in LP backing check");
-    lhs >= rhs
+    wide(reserve_after) * wide(supply_before) >= wide(reserve_before) * wide(supply_after)
 }
 
 /// The smallest reserve, at the resource's `divisibility`, that keeps the backing of each LP unit at least what it
-/// was before the contribution: `reserve_before * supply_after / supply_before`, rounded up.
+/// was before the contribution: `reserve_before * supply_after / supply_before`, rounded up to a whole unit.
 fn required_reserve(reserve_before: Decimal, supply_before: Decimal, supply_after: Decimal, divisibility: u8) -> Decimal {
-    let required = PreciseDecimal::from(reserve_before)
-        .checked_mul(PreciseDecimal::from(supply_after))
-        .and_then(|value| value.checked_div(PreciseDecimal::from(supply_before)))
-        .and_then(|value| value.checked_round(divisibility, RoundingMode::ToPositiveInfinity))
-        .and_then(|value| Decimal::try_from(value).ok())
-        .expect("Overflow computing required reserve");
-
-    // The division above truncates at 36 decimals. If the true value lay just above a divisibility step, the
-    // rounded-up result can fall one step short: add that step back.
-    match lp_backing_preserved(reserve_before, required, supply_before, supply_after) {
-        true => required,
-        false => required + Decimal::ONE / Decimal::from(10u64.pow(divisibility as u32)),
-    }
+    let unit = I384::from(10u64.pow(18 - divisibility as u32));
+    let units = ceil_wide(wide(reserve_before) * wide(supply_after), wide(supply_before) * unit);
+    decimal_from_attos(units * unit)
 }

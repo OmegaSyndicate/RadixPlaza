@@ -1,5 +1,6 @@
 use scrypto::prelude::*;
 use crate::constants::*;
+use crate::math::*;
 
 /// This function determines the target ratio of tokens in a liquidity pool at equilibrium: the ratio of target to
 /// actual reserves for which the curve through `actual` holds `surplus`.
@@ -231,53 +232,4 @@ pub fn calc_outgoing(
     // The output is the difference in shortfall. Mathematically it is positive; the floor at zero only absorbs the
     // last atto of rounding, which for a dust input can otherwise come out below the current shortfall.
     (new_shortfall - shortfall).max(ZERO)
-}
-
-/// The attos of `value`, widened so that products of several amounts cannot overflow.
-fn wide(value: Decimal) -> I384 {
-    I384::from(value.attos())
-}
-
-/// One, in attos.
-const SCALE: I384 = I384::from_digits([1_000_000_000_000_000_000, 0, 0, 0, 0, 0]);
-const TWO_WIDE: I384 = I384::from_digits([2, 0, 0, 0, 0, 0]);
-const FOUR_WIDE: I384 = I384::from_digits([4, 0, 0, 0, 0, 0]);
-
-/// The Decimal whose attos are `numerator / denominator`, rounded down. Both must be positive, or the numerator zero.
-fn floor_div(numerator: I384, denominator: I384) -> Decimal {
-    assert!(numerator >= I384::ZERO && denominator > I384::ZERO, "Invalid division");
-    to_decimal(numerator / denominator)
-}
-
-/// The Decimal whose attos are `numerator / denominator`, rounded up. Both must be positive, or the numerator zero.
-fn ceil_div(numerator: I384, denominator: I384) -> Decimal {
-    to_decimal(ceil_wide(numerator, denominator))
-}
-
-/// `numerator / denominator`, rounded up, for a non-negative numerator and a positive denominator.
-fn ceil_wide(numerator: I384, denominator: I384) -> I384 {
-    assert!(numerator >= I384::ZERO && denominator > I384::ZERO, "Invalid division");
-    let quotient = numerator / denominator;
-    if quotient * denominator < numerator { quotient + I384::ONE } else { quotient }
-}
-
-/// The integer square root of a non-negative `value`, rounded up.
-fn isqrt_up(value: I384) -> I384 {
-    assert!(value >= I384::ZERO, "Negative radicand");
-    let root = value.sqrt();
-    if root * root < value { root + I384::ONE } else { root }
-}
-
-/// The square root of a non-negative `value`, rounded up to the next atto.
-fn sqrt_up(value: Decimal) -> Decimal {
-    to_decimal(isqrt_up(wide(value) * SCALE))
-}
-
-/// `a * b` for non-negative `a` and `b`, rounded up to the next atto.
-fn mul_up(a: Decimal, b: Decimal) -> Decimal {
-    ceil_div(wide(a) * wide(b), SCALE)
-}
-
-fn to_decimal(attos: I384) -> Decimal {
-    Decimal::from_attos(I192::try_from(attos).expect("Overflow"))
 }
