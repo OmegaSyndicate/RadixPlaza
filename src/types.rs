@@ -77,7 +77,7 @@ impl PairState {
 /// * `k_in`: This represents the degree of concentration for trades towards equilibrium. Values should be between
 /// zero and one. Smaller values represent higher concentration, with 1 being constant product and 0 constant sum.
 /// * `k_out`: This represents the degree of concentration for trades away from equilibrium. Values should be larger
-/// than the value for k_in, and smaller than 0.999 or equal to one. Smaller values represent higher concentration.
+/// than the value for k_in. Smaller values represent higher concentration, with 1 being constant product.
 /// * `fee`: This is the fraction of trading fee charged on each trade, distributed to the liquidity providers.
 /// * `decay_factor`: This controls how quickly the price reverts towards the steady state price after an outgoing
 /// trade gives rise to an increased bid-ask spread.

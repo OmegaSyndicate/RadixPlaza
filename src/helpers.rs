@@ -8,12 +8,10 @@ use crate::constants::*;
 use crate::events::*;
 use crate::types::*;
 
-/// Asserts that `config` is in range for a pair whose `k_in` may go down to `min_k_in`. `k_out` is kept away from
-/// one (other than one itself) because `calc_outgoing` divides by `1 - k_out`.
+/// Asserts that `config` is in range for a pair whose `k_in` may go down to `min_k_in`.
 pub fn validate_config(config: &PairConfig, min_k_in: Decimal) {
     assert!(config.k_in >= min_k_in, "Invalid k_in value");
     assert!(config.k_out > config.k_in, "k_out should be larger than k_in");
-    assert!(config.k_out < CLIP_K_OUT_1 || config.k_out == ONE || config.k_out > CLIP_K_OUT_2, "Invalid k_out value");
     validate_fee(config.fee);
     assert!(config.decay_factor >= ZERO && config.decay_factor < ONE, "Invalid decay factor");
 }

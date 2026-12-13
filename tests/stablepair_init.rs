@@ -127,36 +127,36 @@ fn fails_if_k_out_lt_k_in() -> Result<(), RuntimeError> {
     Ok(())
 }
 
+/// The outgoing curve math holds its precision for every `k_out`, so values right next to one are accepted and trade
+/// in both directions, across equilibrium.
 #[test]
-fn fails_if_k_out_too_large() -> Result<(), RuntimeError> {
-    let _ = publish_and_setup(|
-        mut env, 
+fn accepts_k_out_next_to_one() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env,
         package: PackageAddress,
         base_bucket: Bucket,
         quote_bucket: Bucket,
         mut config: PairConfig
-    | {
-        config.k_out = dec!("0.9999");
-        let result = PlazaStablePair::instantiate_pair(
-            OwnerRole::None,
-            base_bucket.resource_address(&mut env)?,
-            quote_bucket.resource_address(&mut env)?,
-            config,
-            package,
-            &mut env,
-        );
-        match result {
-            Ok(_) => panic!("Should've thrown an error!"),
-            Err(e) => {
-                assert!(
-                    matches!(e, RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref pm)) 
-                        if pm.starts_with("Invalid k_out value")),
-                    "Actual error thrown: {:?}", e);
-                Ok(())
-            }
+    | -> Result<(), RuntimeError> {
+        for k_out in [dec!("0.9999"), dec!("1.0001")] {
+            config.k_out = k_out;
+            let mut pair = PlazaStablePair::instantiate_pair(
+                OwnerRole::None,
+                base_bucket.resource_address(&mut env)?,
+                quote_bucket.resource_address(&mut env)?,
+                config,
+                package,
+                &mut env,
+            )?;
+            let _ = pair.add_liquidity(base_bucket.take(dec!(1000), &mut env)?, None, &mut env)?;
+            let _ = pair.add_liquidity(quote_bucket.take(dec!(1000), &mut env)?, None, &mut env)?;
+            let (out, _) = pair.swap(base_bucket.take(dec!(300), &mut env)?, &mut env)?;
+            assert!(out.amount(&mut env)? > dec!(0), "No output for k_out {}", k_out);
+            let (back, _) = pair.swap(quote_bucket.take(dec!(400), &mut env)?, &mut env)?;
+            assert!(back.amount(&mut env)? > dec!(0), "No output for k_out {}", k_out);
         }
-    })?;
-    Ok(())
+        Ok(())
+    })
 }
 
 #[test]

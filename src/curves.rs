@@ -1,37 +1,37 @@
 use scrypto::prelude::*;
 use crate::constants::*;
 
-/// This function determines the target ratio of tokens in a liquidity pool at equilibrium by solving a quadratic
-/// equation derived from parameters of the trading curve. 
+/// This function determines the target ratio of tokens in a liquidity pool at equilibrium: the ratio of target to
+/// actual reserves for which the curve through `actual` holds `surplus`.
 ///
 /// ### Parameters
 /// * `p0`: The initial token price. Must be a positive Decimal or the function will panic.
 /// * `actual`: The current reserves of tokens. Must be a positive Decimal or the function will panic.
 /// * `surplus`: The surplus of tokens. Must be a Decimal greater than or equal to ZERO or the function will panic.
-/// * `k`: The pool's curvature rate. Must be a Decimal within the range of MIN_K and ONE inclusively, or the
-///    function will panic.
+/// * `k`: The pool's curvature rate. Must be at least `MIN_K`, or the function will panic.
 ///
 /// ### Function equation
-/// The function calculates the following equation: 
-/// radicand = 1 + 4*k*surplus/(p0*actual),
-/// num = 2*k - 1 + sqrt(radicand),
-/// target_ratio = num/(2*k).
+/// With q = surplus / (p0 * actual), the ratio solves k * (r - 1)^2 + (r - 1) = q, whose root is usually written as
+/// (2k - 1 + sqrt(1 + 4kq)) / 2k. That form divides by k and subtracts nearly equal numbers when k is small, so this
+/// function uses the equivalent
+/// target_ratio = 1 + 2q / (1 + sqrt(1 + 4kq)),
+/// which keeps full precision for every k. The result is rounded down: a higher ratio raises the price an incoming
+/// trade receives.
 ///
 /// ### Returns
-/// The function returns a `Decimal` value representing the target ratio of tokens at equilibrium state. 
+/// The function returns a `Decimal` value representing the target ratio of tokens at equilibrium state.
 ///
 /// ### Panics
-/// The function can cause a panic if any of the input assertions fail. It may panic due to overflow from extreme
-/// combinations of input parameters.
+/// The function can cause a panic if any of the input assertions fail, or if the result overflows `Decimal`.
 pub fn calc_target_ratio(p0: Decimal, actual: Decimal, surplus: Decimal, k: Decimal) -> Decimal {
     assert!(p0 > ZERO, "Invalid p0");
     assert!(actual > ZERO, "Invalid actual reserves");
     assert!(surplus >= ZERO, "Invalid surplus amount");
     assert!(k >= MIN_K, "Invalid k");
 
-    let radicand = ONE + FOUR * k * surplus / p0 / actual;
-    let num = TWO * k - ONE + radicand.checked_sqrt().unwrap();
-    num / k / TWO
+    let q = floor_div(wide(surplus) * SCALE * SCALE, wide(p0) * wide(actual));
+    let radicand = ONE + ceil_div(FOUR_WIDE * wide(k) * wide(q), SCALE);
+    ONE + floor_div(TWO_WIDE * wide(q) * SCALE, wide(ONE + sqrt_up(radicand)))
 }
 
 /// Computes the target amount of tokens at equilibrium for which the Dodo price curve through the given actual
@@ -46,7 +46,8 @@ pub fn calc_target_ratio(p0: Decimal, actual: Decimal, surplus: Decimal, k: Deci
 ///
 /// ### Function Equation
 /// The target amount is calculated using the formula:
-/// target = sqrt((p_spot + p0 * (k - 1)) / (p0 * k)) * actual.
+/// target = sqrt(1 + (p_spot - p0) / (p0 * k)) * actual,
+/// rounded up: a higher target means a higher spot price on the outgoing curve, which favours the pool.
 ///
 /// ### Returns
 /// This function returns a `Decimal` representing the computed target amount of tokens at equilibrium.
@@ -59,10 +60,8 @@ pub fn calc_target_from_spot(p_spot: Decimal, p0: Decimal, actual: Decimal, k: D
     assert!(actual > ZERO, "Invalid actual reserves");
     assert!(k >= MIN_K, "Invalid k");
 
-    // Rounded up throughout: a higher target means a higher spot price on the outgoing curve, which favours the pool.
-    let numerator = if k >= ONE { p_spot + mul_up(p0, k - ONE) } else { p_spot - p0 * (ONE - k) };
-    let radicand = div_up(numerator, p0 * k);
-    mul_up(sqrt_up(radicand), actual)
+    let radicand = ONE + ceil_div(wide(p_spot - p0) * SCALE * SCALE, wide(p0) * wide(k));
+    ceil_div(wide(sqrt_up(radicand)) * wide(actual), SCALE)
 }
 
 /// Determines the spot price for tokens, excluding transaction fees, by applying the Dodo price curve equation.
@@ -126,8 +125,7 @@ pub fn calc_p0_from_curve(shortfall: Decimal, surplus: Decimal, target_ratio: De
 }
 
 /// Determines the corresponding output from the given input amount by integrating along the trading curve towards
-/// equilibrium. The function explicitly computes the integrated Dodo spot price curve both before and after the
-/// input amount is added. The difference represents the amount of output tokens.
+/// equilibrium: the difference between the surplus the curve holds before and after the input is added.
 ///
 /// ### Parameters
 /// * `input_amount`: Input quantity of tokens that should be greater than ZERO, otherwise, the function will panic.
@@ -138,10 +136,11 @@ pub fn calc_p0_from_curve(shortfall: Decimal, surplus: Decimal, target_ratio: De
 ///    inclusively, otherwise, the function will panic. Lower values of k represent higher concentration.
 ///
 /// ### Function Equation
-/// The output is calculated using these formulas:
-/// surplus_before = (target - actual) * p0 * (1 + k_in * (target - actual) / actual),
-/// surplus_after = (target - actual_after) * p0 * (1 + k_in * (target - actual_after) / actual_after),
-/// The output amount is calculated as a difference between the `surplus_before` and `surplus_after`.
+/// The curve holds surplus(a) = (target - a) * p0 * (1 + k_in * (target - a) / a) at reserves `a`. Rather than
+/// subtracting two such surpluses, which loses precision when the input is small next to them, the difference is
+/// taken in closed form. With shortfalls x = target - actual and y = target - actual_after:
+/// output = input * (1 + k_in * (target * (x + y) - x * y) / (actual * actual_after)) * p0,
+/// evaluated exactly on the attos and rounded down, in favour of the pool.
 ///
 /// ### Returns
 /// Returns a `Decimal` indicating the calculated output corresponding to the given input amount.
@@ -164,43 +163,44 @@ pub fn calc_incoming(
     assert!(k_in >= MIN_K, "Invalid k_in");
     assert!(actual + input_amount <= target, "Infeasible combination");
 
-    // Calculate the expected surplus values
     let actual_after = actual + input_amount;
-    let surplus_before = (target - actual) * p0 * (ONE + k_in * (target - actual) / actual);
-    let surplus_after = (target - actual_after) * p0 * (ONE + k_in * (target - actual_after) / actual_after);
-
-    // The difference is the output amount
-    surplus_before - surplus_after
+    let (x, y) = (wide(target - actual), wide(target - actual_after));
+    let cross = wide(target) * (x + y) - x * y;
+    let slope = floor_div(wide(k_in) * cross, wide(actual) * wide(actual_after));
+    floor_div(wide(input_amount) * (SCALE + wide(slope)) * wide(p0), SCALE * SCALE)
 }
 
 /// This function utilizes the provided `input_amount` to calculate a corresponding output amount by integrating
-/// along the trading curve away from equilibrium. It explicitly solves the quadratic formula both prior and post
-/// to the `input_amount` application. The difference between these two represents the corresponding output amount.
-/// 
+/// along the trading curve away from equilibrium: the input is added to the surplus, and the output is the increase
+/// in shortfall at which the curve holds the new surplus.
+///
 /// Arguments:
 /// * `input_amount`: The amount to be traded.
-/// * `target`: The amount of primary tokens to reach equilbrium. 
+/// * `target`: The amount of primary tokens to reach equilbrium.
 /// * `actual`: The actual amount of primary tokens.
 /// * `p_ref`: The reference price (price at equilibrium).
-/// * `k_out`: The liquidity concentration parameter. This value should be a Decimal in the range MIN_K to ONE
-///    inclusively, otherwise, the function will panic. Lower values of k represent higher concentration. Note that
-///    there are numeric issues close to ONE, so this value is restricted to either below 0.999, exactly ONE or
-///    larger than 1.001 in the pair constructor.
-/// 
+/// * `k_out`: The liquidity concentration parameter, at least `MIN_K`. Lower values of k represent higher
+///    concentration; one is constant product.
+///
 /// Returns: A Decimal representing the computed output.
-/// 
-/// Panics: 
+///
+/// Panics:
 /// * If `input_amount` is less than or equal to zero.
 /// * If `target` is less than `actual`.
 /// * If `actual` is less than or equal to zero.
 /// * If 'p_ref' is less than or equal to zero.
-/// * If `k_out` is larger than one.
-/// 
-/// When `k` equals 1, a special solution is provided to avert a divide by zero situation.
-/// Overflow: the products of `target`-sized amounts (`target * target` and `shortfall * (actual + k_out * shortfall)`)
-/// must stay below Decimal's maximum of about 3e39, so `target` must stay below roughly 1e19 tokens. The price enters
-/// only as `input_amount / p_ref`.
-/// Note that for valid values of k_out, the square root in the calculation will always be defined.
+/// * If `k_out` is below `MIN_K`.
+/// * If the result overflows `Decimal`.
+///
+/// ### Function equation
+/// With S the curve's surplus scaled by the price, S = shortfall * (actual + k_out * shortfall) / actual +
+/// input / p_ref, the new shortfall x solves (k_out - 1) * x^2 + (target + S) * x - S * target = 0. Its usual
+/// root (target + S - sqrt(R)) / (2 * (1 - k_out)), with R = (target - S)^2 + 4 * k_out * target * S, needs a separate
+/// case at k_out = 1 and loses precision next to it. Multiplying by the conjugate gives the equivalent
+/// x = 2 * target * S / (target + S + sqrt(R)),
+/// which holds for every k_out (at one it is target * S / (target + S)), divides by a sum of positive terms and
+/// never subtracts nearly equal numbers. Everything is evaluated exactly on the attos, with the new shortfall
+/// rounded down, so the output never exceeds the exact curve. Intermediate products are 384 bits wide.
 pub fn calc_outgoing(
     input_amount: Decimal,
     target: Decimal,
@@ -212,77 +212,72 @@ pub fn calc_outgoing(
     assert!(target >= actual, "Invalid target reserves");
     assert!(actual > ZERO, "Invalid actual reserves");
     assert!(p_ref > ZERO, "Invalid reference price");
-    assert!(k_out >= MIN_K, "Invalid k_in");
+    assert!(k_out >= MIN_K, "Invalid k_out");
 
-    // Calculate current shortfall of tokens
     let shortfall = target - actual;
+    let (target_w, actual_w, shortfall_w) = (wide(target), wide(actual), wide(shortfall));
 
-    // The surplus the curve holds at this shortfall, `shortfall * (actual + k_out * shortfall) / actual * p_ref`, plus
-    // the input, all divided by `p_ref`. Multiplying before dividing, and never scaling by `p_ref` and back, keeps
-    // the full 18 decimals: dividing first loses up to `(actual + k_out * shortfall)` attos, which near equilibrium
-    // can exceed a small input and make the output negative.
-    let scaled_new_surplus = shortfall * (actual + k_out * shortfall) / actual + input_amount / p_ref;
+    // The scaled surplus S, rounded down
+    let surplus = floor_div(shortfall_w * (actual_w * SCALE + wide(k_out) * shortfall_w), actual_w * SCALE)
+        + floor_div(wide(input_amount) * SCALE, wide(p_ref));
+    let surplus_w = wide(surplus);
 
-    // Special case for k_out equal to 1 (constant product)
-    let new_shortfall = if k_out == ONE {
-        scaled_new_surplus * target / (target + scaled_new_surplus)
-    } else if k_out < ONE {
-        // The root is subtracted, so it is rounded up (and its radicand with it) to keep the output from rounding in
-        // the trader's favour. `4 * k_out - 2` is negative below one half, where truncating its product rounds up.
-        let cross = FOUR * k_out - TWO;
-        let cross_term = if cross >= ZERO {
-            mul_up(mul_up(cross, target), scaled_new_surplus)
-        } else {
-            cross * target * scaled_new_surplus
-        };
-        let radicand = mul_up(target, target) + cross_term + mul_up(scaled_new_surplus, scaled_new_surplus);
-        (target + scaled_new_surplus - sqrt_up(radicand)) / TWO / (ONE - k_out)
-    } else {
-        // Above one the numerator and `1 - k_out` are both negative, and truncation already rounds toward the pool
-        (
-            target + scaled_new_surplus -
-            (
-                target * target
-                + (FOUR * k_out - TWO) * target * scaled_new_surplus
-                + scaled_new_surplus * scaled_new_surplus
-            ).checked_sqrt().unwrap()
-        )
-        / TWO
-        / (ONE - k_out)
-    };
+    // sqrt(R) in attos is the square root of R * 10^36, rounded up along with R
+    let difference = target_w - surplus_w;
+    let r_scaled = difference * difference + ceil_wide(FOUR_WIDE * wide(k_out) * target_w * surplus_w, SCALE);
+    let root = isqrt_up(r_scaled);
+    let new_shortfall = floor_div(TWO_WIDE * target_w * surplus_w, target_w + surplus_w + root);
 
     // The output is the difference in shortfall. Mathematically it is positive; the floor at zero only absorbs the
     // last atto of rounding, which for a dust input can otherwise come out below the current shortfall.
     (new_shortfall - shortfall).max(ZERO)
 }
 
-/// `a * b` for non-negative `a` and `b`, rounded up to the next atto instead of truncated. Like `Decimal`'s own
-/// multiplication it works on the attos in 256 bits, so it overflows only if the result does.
-fn mul_up(a: Decimal, b: Decimal) -> Decimal {
-    assert!(a >= ZERO && b >= ZERO, "Negative factor");
-    let product = I256::from(a.attos()) * I256::from(b.attos());
-    ceil_to_decimal(product, I256::from(ONE.attos()))
+/// The attos of `value`, widened so that products of several amounts cannot overflow.
+fn wide(value: Decimal) -> I384 {
+    I384::from(value.attos())
 }
 
-/// `a / b` for non-negative `a` and positive `b`, rounded up to the next atto instead of truncated.
-fn div_up(a: Decimal, b: Decimal) -> Decimal {
-    assert!(a >= ZERO && b > ZERO, "Invalid division");
-    let scaled = I256::from(a.attos()) * I256::from(ONE.attos());
-    ceil_to_decimal(scaled, I256::from(b.attos()))
+/// One, in attos.
+const SCALE: I384 = I384::from_digits([1_000_000_000_000_000_000, 0, 0, 0, 0, 0]);
+const TWO_WIDE: I384 = I384::from_digits([2, 0, 0, 0, 0, 0]);
+const FOUR_WIDE: I384 = I384::from_digits([4, 0, 0, 0, 0, 0]);
+
+/// The Decimal whose attos are `numerator / denominator`, rounded down. Both must be positive, or the numerator zero.
+fn floor_div(numerator: I384, denominator: I384) -> Decimal {
+    assert!(numerator >= I384::ZERO && denominator > I384::ZERO, "Invalid division");
+    to_decimal(numerator / denominator)
 }
 
-/// The square root of a non-negative `a`, rounded up to the next atto instead of truncated.
-fn sqrt_up(a: Decimal) -> Decimal {
-    assert!(a >= ZERO, "Negative radicand");
-    let scaled = I256::from(a.attos()) * I256::from(ONE.attos());
-    let root = scaled.sqrt();
-    let root = if root * root < scaled { root + I256::ONE } else { root };
-    Decimal::from_attos(I192::try_from(root).expect("Overflow"))
+/// The Decimal whose attos are `numerator / denominator`, rounded up. Both must be positive, or the numerator zero.
+fn ceil_div(numerator: I384, denominator: I384) -> Decimal {
+    to_decimal(ceil_wide(numerator, denominator))
 }
 
-/// `numerator / denominator` in attos, rounded up, for a non-negative numerator and a positive denominator.
-fn ceil_to_decimal(numerator: I256, denominator: I256) -> Decimal {
+/// `numerator / denominator`, rounded up, for a non-negative numerator and a positive denominator.
+fn ceil_wide(numerator: I384, denominator: I384) -> I384 {
+    assert!(numerator >= I384::ZERO && denominator > I384::ZERO, "Invalid division");
     let quotient = numerator / denominator;
-    let quotient = if quotient * denominator < numerator { quotient + I256::ONE } else { quotient };
-    Decimal::from_attos(I192::try_from(quotient).expect("Overflow"))
+    if quotient * denominator < numerator { quotient + I384::ONE } else { quotient }
+}
+
+/// The integer square root of a non-negative `value`, rounded up.
+fn isqrt_up(value: I384) -> I384 {
+    assert!(value >= I384::ZERO, "Negative radicand");
+    let root = value.sqrt();
+    if root * root < value { root + I384::ONE } else { root }
+}
+
+/// The square root of a non-negative `value`, rounded up to the next atto.
+fn sqrt_up(value: Decimal) -> Decimal {
+    to_decimal(isqrt_up(wide(value) * SCALE))
+}
+
+/// `a * b` for non-negative `a` and `b`, rounded up to the next atto.
+fn mul_up(a: Decimal, b: Decimal) -> Decimal {
+    ceil_div(wide(a) * wide(b), SCALE)
+}
+
+fn to_decimal(attos: I384) -> Decimal {
+    Decimal::from_attos(I192::try_from(attos).expect("Overflow"))
 }

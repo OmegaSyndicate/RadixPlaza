@@ -161,7 +161,7 @@ Both blueprints take a `PairConfig`, fixed at instantiation (except a stable pai
 | Field | Meaning | Constraint |
 |---|---|---|
 | `k_in` | Concentration for trades towards equilibrium | `PlazaPair`: ≥ 0.001 · `PlazaStablePair`: ≥ 0.0001 |
-| `k_out` | Concentration for trades away from equilibrium | `> k_in`, and `< 0.999`, `= 1` or `> 1.001` |
+| `k_out` | Concentration for trades away from equilibrium | `> k_in` |
 | `fee` | Fraction of the output paid to LPs | `0 ≤ fee < 0.1` |
 | `decay_factor` | Per-minute decay of the price filter | `0 ≤ decay_factor < 1` |
 
