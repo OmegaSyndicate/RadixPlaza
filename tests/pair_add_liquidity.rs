@@ -137,3 +137,31 @@ fn rejects_a_token_not_in_the_pair() -> Result<(), RuntimeError> {
         Ok(())
     })
 }
+
+#[test]
+fn unused_co_liquidity_is_returned() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaPair,
+        base_bucket: Bucket,
+        quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        // An empty pool and a pool at equilibrium need no co-liquidity: if some is passed anyway, e.g. because a
+        // shortage cleared between preview and execution, the whole input is added and the co-liquidity returned
+        for (amount, co_amount) in [(dec!(1000), dec!(10)), (dec!(100), dec!(5))] {
+            let co = quote_bucket.take(co_amount, &mut env)?;
+            let (lp, change) = pair.add_liquidity(base_bucket.take(amount, &mut env)?, Some(co), &mut env)?;
+            assert!(lp.amount(&mut env)? == amount, "LP for {}: {}", amount, lp.amount(&mut env)?);
+            let change = change.expect("co-liquidity should come back");
+            assert!(
+                change.resource_address(&mut env)? == quote_bucket.resource_address(&mut env)?
+                    && change.amount(&mut env)? == co_amount,
+                "change for {}: {}", amount, change.amount(&mut env)?
+            );
+            if amount == dec!(1000) {
+                let _ = pair.add_liquidity(quote_bucket.take(dec!(1000), &mut env)?, None, &mut env)?;
+            }
+        }
+        Ok(())
+    })
+}

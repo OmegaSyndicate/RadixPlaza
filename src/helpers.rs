@@ -132,9 +132,10 @@ pub fn create_pools(
 ///
 /// If that token is in shortage, the pool also holds counter tokens and the liquidity has to be added in the same
 /// ratio: `co_liquidity_bucket` must then hold the counter tokens. If the pool is empty instead, the shortage is void
-/// and `state` is reset to equilibrium at its current reference price. Emits an `AddLiquidityEvent`.
+/// and `state` is reset to equilibrium at its current reference price. Co-liquidity passed when none is needed, e.g.
+/// because a shortage cleared between preview and execution, is returned unused. Emits an `AddLiquidityEvent`.
 ///
-/// Returns the LP tokens and the part of the input that was not needed, if any.
+/// Returns the LP tokens and the change, if any: the part of the input or of the co-liquidity that was not needed.
 pub fn add_liquidity_to_pool(
     state: &mut PairState,
     pool: &mut Global<TwoResourcePool>,
@@ -152,9 +153,9 @@ pub fn add_liquidity_to_pool(
     if pool_is_empty && in_shortage {
         *state = PairState::equilibrium(state.p0, state.last_outgoing);
     }
-    let co_liquidity = match in_shortage && !pool_is_empty {
-        true => co_liquidity_bucket.expect("In shortage: co-liquidity required."),
-        false => Bucket::new(counter_address),
+    let (co_liquidity, unused) = match in_shortage && !pool_is_empty {
+        true => (co_liquidity_bucket.expect("In shortage: co-liquidity required."), None),
+        false => (Bucket::new(counter_address), co_liquidity_bucket),
     };
     let input_address = input_bucket.resource_address();
     let (lp_bucket, remainder) = contribute_to_pool(pool, (input_bucket, co_liquidity));
@@ -166,7 +167,22 @@ pub fn add_liquidity_to_pool(
         .map_or(ZERO, |bucket| bucket.amount());
     Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount - change, lp_amount: lp_bucket.amount()});
 
-    (lp_bucket.into(), remainder)
+    (lp_bucket.into(), combine_change(remainder, unused))
+}
+
+/// The one change bucket `add_liquidity` returns, from the contribution's change and unused co-liquidity. Without a
+/// shortage the pool holds none of the counter token, so the native pool takes the whole input and there is no change
+/// to combine with unused co-liquidity; the assert only guards that.
+fn combine_change(remainder: Option<Bucket>, unused: Option<Bucket>) -> Option<Bucket> {
+    let non_empty = |bucket: Option<Bucket>| bucket.and_then(non_empty);
+    match (non_empty(remainder), non_empty(unused)) {
+        (Some(mut remainder), Some(unused)) => {
+            assert!(remainder.resource_address() == unused.resource_address(), "Change in both tokens");
+            remainder.put(unused);
+            Some(remainder)
+        }
+        (remainder, unused) => remainder.or(unused),
+    }
 }
 
 /// Redeems the LP tokens in `lp_bucket` from `pool`, the base pool (`is_quote` false) or the quote pool (true).
