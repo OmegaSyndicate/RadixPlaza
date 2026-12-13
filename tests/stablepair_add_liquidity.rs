@@ -2,6 +2,9 @@ use scrypto_test::prelude::*;
 use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 
+mod common;
+use common::*;
+
 fn instantiate() -> Result<(DefaultTestEnvironment, PlazaStablePair, Bucket, Bucket), RuntimeError> {
     let mut env = DefaultTestEnvironment::new();
 
@@ -13,7 +16,7 @@ fn instantiate() -> Result<(DefaultTestEnvironment, PlazaStablePair, Bucket, Buc
         .mint_initial_supply(20_000, &mut env)?.into();
 
     let package_address =
-        PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+        publish(&mut env)?;
 
     let config = PairConfig {
         k_in: dec!("0.00667"),
@@ -46,7 +49,6 @@ fn instantiate() -> Result<(DefaultTestEnvironment, PlazaStablePair, Bucket, Buc
 
     Ok((env, pair, base_bucket, quote_bucket))
 }
-
 
 #[test]
 fn test_add_gives_correct_lp_in_equilibrium() -> Result<(), RuntimeError> {
@@ -138,20 +140,4 @@ fn rejects_a_token_not_in_the_pair() -> Result<(), RuntimeError> {
     let foreign = foreign_token(&mut env)?;
     assert_panics_with(pair.add_liquidity(foreign, None, &mut env), "Token not in pair");
     Ok(())
-}
-
-/// Asserts that `result` failed with an application panic whose message starts with `message`.
-fn assert_panics_with<T>(result: Result<T, RuntimeError>, message: &str) {
-    match result {
-        Ok(_) => panic!("Should have failed with \"{}\"", message),
-        Err(e) => assert!(
-            matches!(e, RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref pm)) if pm.starts_with(message)),
-            "Actual error: {:?}", e
-        ),
-    }
-}
-
-/// A token that belongs to neither pool of the pair.
-fn foreign_token(env: &mut DefaultTestEnvironment) -> Result<Bucket, RuntimeError> {
-    Ok(ResourceBuilder::new_fungible(OwnerRole::None).divisibility(18).mint_initial_supply(1000, env)?.into())
 }

@@ -2,6 +2,9 @@ use scrypto_test::prelude::*;
 use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 
+mod common;
+use common::*;
+
 // Earlier versions of scrypto had serious issues with token divisibility for the TwoResourcePool native component.
 // This test suite ensures that the PlazaStablePair component works correctly with tokens of different divisibilities
 // and that it can handle swaps and liquidity additions correctly.
@@ -12,7 +15,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
     F: FnOnce(DefaultTestEnvironment, &mut PlazaStablePair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
 
     let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(6)
@@ -285,10 +288,3 @@ fn dust_swap_without_net_output_returns_input() -> Result<(), RuntimeError> {
     })
 }
 
-fn assert_same_state(a: &PairState, b: &PairState, what: &str) {
-    assert!(
-        a.p0 == b.p0 && a.shortage == b.shortage && a.target_ratio == b.target_ratio
-            && a.last_outgoing == b.last_outgoing && a.last_out_spot == b.last_out_spot,
-        "{} changed the state", what
-    );
-}

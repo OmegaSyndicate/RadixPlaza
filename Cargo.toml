@@ -27,3 +27,7 @@ crate-type = ["cdylib", "lib"]
 [workspace]
 # Set the package crate as its own empty workspace, to hide it from any potential ancestor workspace
 # Remove this [workspace] section if you intend the package to be part of a Cargo workspace
+# Tests run the Radix engine natively: an optimised engine makes the long trade-sequence tests several times faster.
+# Only dependencies are optimised, so this package's own code still builds quickly and keeps its debug checks.
+[profile.dev.package."*"]
+opt-level = 3

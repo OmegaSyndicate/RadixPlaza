@@ -2,6 +2,9 @@ use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
+mod common;
+use common::*;
+
 const REF_CONFIG: PairConfig = PairConfig {
     k_in: Decimal::from_attos(I192::from_digits([400000000000000022, 0, 0])),
     k_out: Decimal::from_attos(I192::from_digits([1000000000000000000, 0, 0])),
@@ -15,7 +18,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
     F: FnOnce(DefaultTestEnvironment, PackageAddress, Bucket, Bucket, PairConfig) -> Result<(), RuntimeError> 
 {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
 
     let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
@@ -26,7 +29,6 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 
     Ok(func(env, package, base_bucket, quote_bucket, REF_CONFIG)?)
 }
-
 
 // Individual tests
 #[test]

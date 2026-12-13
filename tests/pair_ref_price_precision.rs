@@ -1,7 +1,9 @@
 use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
-use std::sync::OnceLock;
+
+mod common;
+use common::*;
 
 // Precision of the reference price refit of a `PlazaPair` near equilibrium.
 //
@@ -19,11 +21,6 @@ const ZERO: Decimal = Decimal::zero();
 const ONE: Decimal = Decimal::one();
 const LIQUIDITY: Decimal = dec!(1_000_000);
 
-fn package_code() -> &'static (Vec<u8>, PackageDefinition) {
-    static CODE: OnceLock<(Vec<u8>, PackageDefinition)> = OnceLock::new();
-    CODE.get_or_init(|| PackageFactory::compile(this_package!(), CompileProfile::Fast))
-}
-
 struct Ctx {
     env: DefaultTestEnvironment,
     pair: PlazaPair,
@@ -38,10 +35,7 @@ impl Ctx {
     fn new(fee: Decimal, liquidity: Decimal) -> Result<Self, RuntimeError> {
         let mut env = DefaultTestEnvironment::new();
         env.disable_limits_module();
-        let (code, definition) = package_code().clone();
-        let package = PackageFactory::publish_advanced(
-            OwnerRole::None, definition, code, Default::default(), None, &mut env,
-        )?;
+        let package = publish(&mut env)?;
 
         let supply = liquidity * dec!(10);
         let base: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)

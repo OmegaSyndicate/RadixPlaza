@@ -2,6 +2,9 @@ use scrypto_test::prelude::*;
 use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 
+mod common;
+use common::*;
+
 macro_rules! assert_approx_eq {
     ($a:expr, $b:expr, $epsilon:expr, $($msg:tt)+) => {{
         let (a, b, epsilon) = ($a, $b, $epsilon);
@@ -16,7 +19,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
     F: FnOnce(DefaultTestEnvironment, &mut PlazaStablePair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
 
     let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
@@ -46,7 +49,6 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 
     Ok(func(env, &mut pair, base_bucket, quote_bucket)?)
 }
-
 
 // Individual tests
 #[test]

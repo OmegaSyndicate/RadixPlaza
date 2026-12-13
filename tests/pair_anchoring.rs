@@ -1,7 +1,9 @@
 use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
-use std::sync::OnceLock;
+
+mod common;
+use common::*;
 
 const ZERO: Decimal = Decimal::zero();
 const ONE: Decimal = Decimal::one();
@@ -16,10 +18,6 @@ const ONE: Decimal = Decimal::one();
 //   profitable.
 
 // The package is compiled once per test binary and published into every fresh environment.
-fn package_code() -> &'static (Vec<u8>, PackageDefinition) {
-    static CODE: OnceLock<(Vec<u8>, PackageDefinition)> = OnceLock::new();
-    CODE.get_or_init(|| PackageFactory::compile(this_package!(), CompileProfile::Fast))
-}
 
 struct Ctx {
     env: DefaultTestEnvironment,
@@ -36,10 +34,7 @@ impl Ctx {
         // trade sequences fit
         let mut env = DefaultTestEnvironment::new();
         env.disable_limits_module();
-        let (code, definition) = package_code().clone();
-        let package = PackageFactory::publish_advanced(
-            OwnerRole::None, definition, code, Default::default(), None, &mut env,
-        )?;
+        let package = publish(&mut env)?;
 
         let base: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
             .divisibility(18)

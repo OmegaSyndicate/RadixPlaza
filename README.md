@@ -382,16 +382,18 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
 ```sh
 scrypto build                 # WASM + .rpd schema in target/wasm32-unknown-unknown/release/
 cargo check --lib             # fast type-check of the blueprints
-cargo test                    # full integration suite (slow, see below)
+cargo test                    # full integration suite
 cargo test --test pair_swap_p0                                     # one test binary
 cargo test --test pair_swap_p0 -- swaps_base_to_quote --nocapture  # one test, with output
 ```
 
-Each file in [`tests/`](tests) is a separate integration binary using `scrypto-test`. Most compile the
-whole package to WASM as part of the test, so prefer running a single binary while iterating. Files are
-prefixed by blueprint (`pair_*.rs`, `stablepair_*.rs`).
+Each file in [`tests/`](tests) is a separate integration binary using `scrypto-test`, sharing the fixtures
+in [`tests/common/`](tests/common). Each binary compiles the package to WASM once. Files are prefixed by
+blueprint (`pair_*.rs`, `stablepair_*.rs`); `curves_*.rs` test the curve math without a ledger.
 [`tests/pair_anchoring.rs`](tests/pair_anchoring.rs) checks `PlazaPair` against an independent
-high-precision model and fuzzes long random trade sequences; its fuzz tests take a few minutes.
+high-precision model and fuzzes long random trade sequences. Test builds optimise the dependencies, so the
+Radix engine runs at full speed: the first build takes a few minutes, after which the suite runs in under
+two minutes.
 
 ### Deploying
 
@@ -406,6 +408,7 @@ src/
   stablepair.rs    PlazaStablePair blueprint
   trade.rs         The trade engine behind both blueprints' quote and swap
   curves.rs        Pure curve mathematics (no ledger access)
+  math.rs          Exact wide-integer arithmetic, rounded in a chosen direction
   helpers.rs       Code shared by both blueprints: pools, liquidity, applying a quote, rounding
   types.rs         PairConfig, PairState, Shortage, TradeAllocation, Quote
   events.rs        Emitted events

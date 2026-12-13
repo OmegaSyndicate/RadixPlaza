@@ -2,6 +2,8 @@ use defiplaza::pair::plazapair_test::*;
 use defiplaza::types::PairConfig;
 use scrypto_test::prelude::*;
 
+mod common;
+use common::*;
 
 // Generic setup
 pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
@@ -9,7 +11,7 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
     F: FnOnce(DefaultTestEnvironment, &mut PlazaPair, Bucket, Bucket) -> Result<(), RuntimeError> 
 {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
 
     let base_bucket: Bucket = ResourceBuilder::new_fungible(OwnerRole::None) 
         .divisibility(18)
@@ -37,7 +39,6 @@ pub fn publish_and_setup<F>(func: F) -> Result<(), RuntimeError>
 
     Ok(func(env, &mut pair, base_bucket, quote_bucket)?)
 }
-
 
 // Individual tests
 #[test]
@@ -135,20 +136,4 @@ fn rejects_a_token_not_in_the_pair() -> Result<(), RuntimeError> {
         assert_panics_with(pair.add_liquidity(foreign, None, &mut env), "Token not in pair");
         Ok(())
     })
-}
-
-/// Asserts that `result` failed with an application panic whose message starts with `message`.
-fn assert_panics_with<T>(result: Result<T, RuntimeError>, message: &str) {
-    match result {
-        Ok(_) => panic!("Should have failed with \"{}\"", message),
-        Err(e) => assert!(
-            matches!(e, RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref pm)) if pm.starts_with(message)),
-            "Actual error: {:?}", e
-        ),
-    }
-}
-
-/// A token that belongs to neither pool of the pair.
-fn foreign_token(env: &mut DefaultTestEnvironment) -> Result<Bucket, RuntimeError> {
-    Ok(ResourceBuilder::new_fungible(OwnerRole::None).divisibility(18).mint_initial_supply(1000, env)?.into())
 }

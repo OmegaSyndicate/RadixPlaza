@@ -4,6 +4,9 @@ use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
+mod common;
+use common::*;
+
 /// Base liquidity. The quote pool gets the same value in quote tokens, so both pools are mirror images.
 const BASE_LIQUIDITY: i64 = 10_000;
 
@@ -21,7 +24,7 @@ struct Setup {
 
 fn setup() -> Result<Setup, RuntimeError> {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
     let base: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
         .divisibility(18)
         .mint_initial_supply(1_000_000_000, &mut env)?.into();

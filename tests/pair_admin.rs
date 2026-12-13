@@ -7,6 +7,9 @@
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
+mod common;
+use common::*;
+
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Plaza,
@@ -34,7 +37,7 @@ impl Setup {
     fn new() -> Self {
         let mut ledger = LedgerSimulatorBuilder::new().build();
         let (public_key, _private_key, account) = ledger.new_allocated_account();
-        let package = ledger.compile_and_publish(this_package!());
+        let package = publish_on_ledger(&mut ledger);
         let owner_badge = ledger.create_fungible_resource(dec!(1), 0, account);
         let guardian_badge = ledger.create_fungible_resource(dec!(1), 0, account);
 

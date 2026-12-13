@@ -2,6 +2,9 @@ use defiplaza::stablepair::stablepair_test::*;
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
+mod common;
+use common::*;
+
 const STABLE_CONFIG: PairConfig = PairConfig {
     k_in: Decimal::from_attos(I192::from_digits([1000000000000000, 0, 0])),     // 0.001
     k_out: Decimal::from_attos(I192::from_digits([2000000000000000, 0, 0])),    // 0.002
@@ -31,7 +34,7 @@ struct Setup {
 
 fn publish_and_setup() -> Result<Setup, RuntimeError> {
     let mut env = DefaultTestEnvironment::new();
-    let package = PackageFactory::compile_and_publish(this_package!(), &mut env, CompileProfile::Fast)?;
+    let package = publish(&mut env)?;
 
     let base: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
         .divisibility(6)
@@ -217,7 +220,7 @@ fn update_fee_rejects_non_owner() -> Result<(), RuntimeError> {
 fn instantiate_via_manifest(fixed: bool) -> TransactionReceipt {
     let mut ledger = LedgerSimulatorBuilder::new().build();
     let (public_key, _private_key, account) = ledger.new_allocated_account();
-    let package = ledger.compile_and_publish(this_package!());
+    let package = publish_on_ledger(&mut ledger);
     let badge = ledger.create_fungible_resource(dec!(1), 0, account);
     let base = ledger.create_fungible_resource(dec!(1000), 6, account);
     let quote = ledger.create_fungible_resource(dec!(1000), 18, account);
