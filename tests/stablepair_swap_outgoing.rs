@@ -129,3 +129,24 @@ fn double_swaps_quote_to_correct_amount() -> Result<(), RuntimeError> {
         Ok(())
     })
 }
+#[test]
+fn dust_swaps_after_outgoing_trades_succeed() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaStablePair,
+        base_bucket: Bucket,
+        _quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        // Each trade leaves `shortfall / actual` without an exact 18-decimal representation; the dust trades after it
+        // then quote an output smaller than the rounding in the outgoing curve.
+        for size in [dec!("0.0013"), dec!("0.7"), dec!("33.3")] {
+            let _ = pair.swap(base_bucket.take(size, &mut env)?, &mut env)?;
+            for exponent in 0..7u32 {
+                let dust = Decimal::from_attos(I192::from(10u64.pow(exponent)));
+                let (output, _) = pair.swap(base_bucket.take(dust, &mut env)?, &mut env)?;
+                assert!(output.amount(&mut env)? >= dec!(0), "Negative output");
+            }
+        }
+        Ok(())
+    })
+}

@@ -59,8 +59,10 @@ pub fn calc_target_from_spot(p_spot: Decimal, p0: Decimal, actual: Decimal, k: D
     assert!(actual > ZERO, "Invalid actual reserves");
     assert!(k >= MIN_K, "Invalid k");
 
-    let radicand: Decimal = (p_spot + p0 * (k - ONE)) / (p0 * k);
-    radicand.checked_sqrt().unwrap() * actual
+    // Rounded up throughout: a higher target means a higher spot price on the outgoing curve, which favours the pool.
+    let numerator = if k >= ONE { p_spot + mul_up(p0, k - ONE) } else { p_spot - p0 * (ONE - k) };
+    let radicand = div_up(numerator, p0 * k);
+    mul_up(sqrt_up(radicand), actual)
 }
 
 /// Determines the spot price for tokens, excluding transaction fees, by applying the Dodo price curve equation.
@@ -87,8 +89,9 @@ pub fn calc_spot(p0: Decimal, target_ratio: Decimal, k: Decimal) -> Decimal {
     assert!(target_ratio >= ONE, "Invalid target ratio");
     assert!(k >= MIN_K, "Invalid k");
 
-    let ratio2 = target_ratio * target_ratio;
-    (ONE + k * (ratio2 - ONE)) * p0
+    // Rounded up throughout: the spot price anchors the outgoing curve, where a higher price favours the pool.
+    let ratio2 = mul_up(target_ratio, target_ratio);
+    mul_up(ONE + mul_up(k, ratio2 - ONE), p0)
 }
 
 /// Computes the initial token price using other parameters of the trading curve, 
@@ -194,7 +197,9 @@ pub fn calc_incoming(
 /// * If `k_out` is larger than one.
 /// 
 /// When `k` equals 1, a special solution is provided to avert a divide by zero situation.
-/// Potential overflow might arise with wildly unrealistic prices / token amounts.
+/// Overflow: the products of `target`-sized amounts (`target * target` and `shortfall * (actual + k_out * shortfall)`)
+/// must stay below Decimal's maximum of about 3e39, so `target` must stay below roughly 1e19 tokens. The price enters
+/// only as `input_amount / p_ref`.
 /// Note that for valid values of k_out, the square root in the calculation will always be defined.
 pub fn calc_outgoing(
     input_amount: Decimal,
@@ -212,31 +217,72 @@ pub fn calc_outgoing(
     // Calculate current shortfall of tokens
     let shortfall = target - actual;
 
-    // Calculate how many tokens should be in surplus according to the curve
-    let surplus = shortfall / actual * (actual + k_out * shortfall) * p_ref;
-    let scaled_new_surplus = (surplus + input_amount) / p_ref;
+    // The surplus the curve holds at this shortfall, `shortfall * (actual + k_out * shortfall) / actual * p_ref`, plus
+    // the input, all divided by `p_ref`. Multiplying before dividing, and never scaling by `p_ref` and back, keeps
+    // the full 18 decimals: dividing first loses up to `(actual + k_out * shortfall)` attos, which near equilibrium
+    // can exceed a small input and make the output negative.
+    let scaled_new_surplus = shortfall * (actual + k_out * shortfall) / actual + input_amount / p_ref;
 
     // Special case for k_out equal to 1 (constant product)
-    if k_out == ONE {
-        let new_shortfall = scaled_new_surplus * target / (target + scaled_new_surplus);
-
-        // Calculate and return the difference in shortfall
-        new_shortfall - shortfall
+    let new_shortfall = if k_out == ONE {
+        scaled_new_surplus * target / (target + scaled_new_surplus)
+    } else if k_out < ONE {
+        // The root is subtracted, so it is rounded up (and its radicand with it) to keep the output from rounding in
+        // the trader's favour. `4 * k_out - 2` is negative below one half, where truncating its product rounds up.
+        let cross = FOUR * k_out - TWO;
+        let cross_term = if cross >= ZERO {
+            mul_up(mul_up(cross, target), scaled_new_surplus)
+        } else {
+            cross * target * scaled_new_surplus
+        };
+        let radicand = mul_up(target, target) + cross_term + mul_up(scaled_new_surplus, scaled_new_surplus);
+        (target + scaled_new_surplus - sqrt_up(radicand)) / TWO / (ONE - k_out)
     } else {
-        // Handle other values for k_out
-        let new_shortfall =
+        // Above one the numerator and `1 - k_out` are both negative, and truncation already rounds toward the pool
+        (
+            target + scaled_new_surplus -
             (
-                target + scaled_new_surplus -
-                (
-                    target * target
-                    + (FOUR * k_out - TWO) * target * scaled_new_surplus
-                    + scaled_new_surplus * scaled_new_surplus
-                ).checked_sqrt().unwrap()
-            )
-            / TWO
-            / (ONE - k_out);
+                target * target
+                + (FOUR * k_out - TWO) * target * scaled_new_surplus
+                + scaled_new_surplus * scaled_new_surplus
+            ).checked_sqrt().unwrap()
+        )
+        / TWO
+        / (ONE - k_out)
+    };
 
-        // Calculate and return the difference in shortfall
-        new_shortfall - shortfall
-    }
+    // The output is the difference in shortfall. Mathematically it is positive; the floor at zero only absorbs the
+    // last atto of rounding, which for a dust input can otherwise come out below the current shortfall.
+    (new_shortfall - shortfall).max(ZERO)
+}
+
+/// `a * b` for non-negative `a` and `b`, rounded up to the next atto instead of truncated. Like `Decimal`'s own
+/// multiplication it works on the attos in 256 bits, so it overflows only if the result does.
+fn mul_up(a: Decimal, b: Decimal) -> Decimal {
+    assert!(a >= ZERO && b >= ZERO, "Negative factor");
+    let product = I256::from(a.attos()) * I256::from(b.attos());
+    ceil_to_decimal(product, I256::from(ONE.attos()))
+}
+
+/// `a / b` for non-negative `a` and positive `b`, rounded up to the next atto instead of truncated.
+fn div_up(a: Decimal, b: Decimal) -> Decimal {
+    assert!(a >= ZERO && b > ZERO, "Invalid division");
+    let scaled = I256::from(a.attos()) * I256::from(ONE.attos());
+    ceil_to_decimal(scaled, I256::from(b.attos()))
+}
+
+/// The square root of a non-negative `a`, rounded up to the next atto instead of truncated.
+fn sqrt_up(a: Decimal) -> Decimal {
+    assert!(a >= ZERO, "Negative radicand");
+    let scaled = I256::from(a.attos()) * I256::from(ONE.attos());
+    let root = scaled.sqrt();
+    let root = if root * root < scaled { root + I256::ONE } else { root };
+    Decimal::from_attos(I192::try_from(root).expect("Overflow"))
+}
+
+/// `numerator / denominator` in attos, rounded up, for a non-negative numerator and a positive denominator.
+fn ceil_to_decimal(numerator: I256, denominator: I256) -> Decimal {
+    let quotient = numerator / denominator;
+    let quotient = if quotient * denominator < numerator { quotient + I256::ONE } else { quotient };
+    Decimal::from_attos(I192::try_from(quotient).expect("Overflow"))
 }
