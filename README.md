@@ -253,8 +253,8 @@ token's pool), `allocation` and `state` (after the trade, fee included).
 
 | Event | Fields | Emitted by |
 |---|---|---|
-| `SwapEvent` | `base_amount`, `quote_amount` — signed from the pair's point of view: positive flows into the pair, negative out (net of fee) | `swap` |
-| `AddLiquidityEvent` | `is_quote`, `token_amount`, `lp_amount` | `add_liquidity` |
+| `SwapEvent` | `base_amount`, `quote_amount` — signed from the pair's point of view: positive flows into the pair (the input traded, without any remainder returned), negative out (net of fee) | `swap`, unless it traded nothing |
+| `AddLiquidityEvent` | `is_quote`, `token_amount` (added, without change returned), `lp_amount` | `add_liquidity` |
 | `RemoveLiquidityEvent` | `is_quote`, `main_amount`, `other_amount`, `lp_amount` | `remove_liquidity` |
 | `PairCreatedEvent` | `base_address`, `quote_address`, `config` | `PlazaStablePair::instantiate_pair` |
 

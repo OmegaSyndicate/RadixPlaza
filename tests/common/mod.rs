@@ -2,6 +2,8 @@
 //! with `mod common;`, so a helper one binary doesn't use is not dead code.
 #![allow(dead_code)]
 
+pub mod ledger;
+
 use defiplaza::types::PairState;
 use scrypto_test::prelude::*;
 use std::sync::OnceLock;

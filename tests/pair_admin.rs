@@ -1,162 +1,17 @@
 //! Admin features of both pair blueprints: fee updates, pausing, the guardian role and component metadata.
 //!
-//! These run real manifests on a `LedgerSimulator`, so badge proofs come from an account as they would on ledger,
-//! and a failed transaction doesn't end the test: each test instantiates a `PlazaPair` and a `PlazaStablePair` in
-//! one simulator and checks both.
+//! These run real manifests on the shared `LedgerSimulator` fixture (`common::ledger`), so badge proofs come from an
+//! account as they would on ledger, and a failed transaction doesn't end the test: each test checks both the
+//! `PlazaPair` and the `PlazaStablePair` of one simulator.
 
 use defiplaza::types::*;
 use scrypto_test::prelude::*;
 
 mod common;
-use common::*;
+use common::ledger::*;
 
-#[derive(Clone, Copy, Debug)]
-enum Kind {
-    Plaza,
-    Stable,
-}
-
-#[derive(Clone, Copy)]
-struct Pair {
-    kind: Kind,
-    address: ComponentAddress,
-}
-
-struct Setup {
-    ledger: DefaultLedgerSimulator,
-    public_key: Secp256k1PublicKey,
-    account: ComponentAddress,
-    owner_badge: ResourceAddress,
-    guardian_badge: ResourceAddress,
-    base: ResourceAddress,
-    quote: ResourceAddress,
-    pairs: [Pair; 2],
-}
-
+/// Admin calls and reads, on top of the shared ledger fixture.
 impl Setup {
-    fn new() -> Self {
-        let mut ledger = LedgerSimulatorBuilder::new().build();
-        let (public_key, _private_key, account) = ledger.new_allocated_account();
-        let package = publish_on_ledger(&mut ledger);
-        let owner_badge = ledger.create_fungible_resource(dec!(1), 0, account);
-        let guardian_badge = ledger.create_fungible_resource(dec!(1), 0, account);
-
-        let mut s = Setup {
-            ledger,
-            public_key,
-            account,
-            owner_badge,
-            guardian_badge,
-            base: XRD,
-            quote: XRD,
-            pairs: [Pair { kind: Kind::Plaza, address: FAUCET }, Pair { kind: Kind::Stable, address: FAUCET }],
-        };
-        s.base = s.create_token("BASE");
-        s.quote = s.create_token("QUOTE");
-
-        let owner = OwnerRole::Updatable(rule!(require(owner_badge)));
-        let (base, quote) = (s.base, s.quote);
-        let plaza_config = (dec!(0.4), dec!(0.9), dec!(0.003), dec!(0.9));
-        let stable_config = (dec!(0.001), dec!(0.002), dec!(0.0001), dec!(0.9));
-        let plaza = s.instantiate("PlazaPair", package, manifest_args!(owner.clone(), base, quote, plaza_config, dec!(1)));
-        let stable = s.instantiate("PlazaStablePair", package, manifest_args!(owner, base, quote, stable_config));
-        s.pairs = [Pair { kind: Kind::Plaza, address: plaza }, Pair { kind: Kind::Stable, address: stable }];
-
-        for pair in s.pairs {
-            s.add_liquidity(pair, base, dec!(1000)).expect_commit_success();
-            s.add_liquidity(pair, quote, dec!(1000)).expect_commit_success();
-        }
-        s
-    }
-
-    fn create_token(&mut self, symbol: &str) -> ResourceAddress {
-        let manifest = ManifestBuilder::new()
-            .lock_fee_from_faucet()
-            .create_fungible_resource(
-                OwnerRole::None,
-                true,
-                18,
-                FungibleResourceRoles::default(),
-                metadata! { init { "symbol" => symbol.to_owned(), locked; } },
-                Some(dec!(1000000)),
-            )
-            .try_deposit_entire_worktop_or_abort(self.account, None)
-            .build();
-        let receipt = self.execute(manifest);
-        receipt.expect_commit_success().new_resource_addresses()[0]
-    }
-
-    fn instantiate(&mut self, blueprint: &str, package: PackageAddress, args: ManifestArgs) -> ComponentAddress {
-        let manifest = ManifestBuilder::new()
-            .lock_fee_from_faucet()
-            .call_function(package, blueprint, "instantiate_pair", args)
-            .build();
-        let receipt = self.execute(manifest);
-        receipt.expect_commit_success().new_component_addresses()[0]
-    }
-
-    fn execute(&mut self, manifest: TransactionManifestV1) -> TransactionReceipt {
-        self.ledger.execute_manifest(manifest, vec![NonFungibleGlobalId::from_public_key(&self.public_key)])
-    }
-
-    /// Calls `method` on `pair` with a proof of each badge in `badges` on the auth zone.
-    fn call(&mut self, pair: Pair, badges: &[ResourceAddress], method: &str, args: ManifestArgs) -> TransactionReceipt {
-        let mut builder = ManifestBuilder::new().lock_fee_from_faucet();
-        for badge in badges {
-            builder = builder.create_proof_from_account_of_amount(self.account, *badge, dec!(1));
-        }
-        let manifest = builder
-            .call_method(pair.address, method, args)
-            .try_deposit_entire_worktop_or_abort(self.account, None)
-            .build();
-        self.execute(manifest)
-    }
-
-    /// Withdraws `amount` of `token` from the account and passes it to `method` of `pair` with the extra arguments
-    /// that `method` takes after the bucket.
-    fn call_with_tokens(&mut self, pair: Pair, method: &str, token: ResourceAddress, amount: Decimal) -> TransactionReceipt {
-        let manifest = ManifestBuilder::new()
-            .lock_fee_from_faucet()
-            .withdraw_from_account(self.account, token, amount)
-            .take_all_from_worktop(token, "tokens")
-            .with_bucket("tokens", |builder, bucket| match method {
-                "add_liquidity" => builder.call_method(pair.address, method, manifest_args!(bucket, None::<ManifestBucket>)),
-                "swap" | "donate_to_pool" | "remove_liquidity" => builder.call_method(pair.address, method, manifest_args!(bucket)),
-                _ => panic!("Unexpected method {}", method),
-            })
-            .try_deposit_entire_worktop_or_abort(self.account, None)
-            .build();
-        self.execute(manifest)
-    }
-
-    fn add_liquidity(&mut self, pair: Pair, token: ResourceAddress, amount: Decimal) -> TransactionReceipt {
-        self.call_with_tokens(pair, "add_liquidity", token, amount)
-    }
-
-    fn swap(&mut self, pair: Pair, token: ResourceAddress, amount: Decimal) -> TransactionReceipt {
-        self.call_with_tokens(pair, "swap", token, amount)
-    }
-
-    /// Redeems `amount` of the base LP tokens of `pair`.
-    fn remove_base_liquidity(&mut self, pair: Pair, amount: Decimal) -> TransactionReceipt {
-        let receipt = self.call(pair, &[], "get_pools", manifest_args!());
-        let (base_pool, _): (ComponentAddress, ComponentAddress) = receipt.expect_commit_success().output(1);
-        let lp = match self.ledger.get_metadata(base_pool.into(), "pool_unit") {
-            Some(MetadataValue::GlobalAddress(address)) => ResourceAddress::try_from(address).unwrap(),
-            other => panic!("Unexpected pool_unit metadata: {:?}", other),
-        };
-        let manifest = ManifestBuilder::new()
-            .lock_fee_from_faucet()
-            .withdraw_from_account(self.account, lp, amount)
-            .take_all_from_worktop(lp, "lp")
-            .with_bucket("lp", |builder, bucket| {
-                builder.call_method(pair.address, "remove_liquidity", manifest_args!(bucket))
-            })
-            .try_deposit_entire_worktop_or_abort(self.account, None)
-            .build();
-        self.execute(manifest)
-    }
-
     fn set_guardian(&mut self, pair: Pair, badges: &[ResourceAddress], guardian: ResourceAddress) -> TransactionReceipt {
         let mut builder = ManifestBuilder::new().lock_fee_from_faucet();
         for badge in badges {
@@ -175,17 +30,6 @@ impl Setup {
         let receipt = self.call(pair, &[], "get_config", manifest_args!());
         let config: PairConfig = receipt.expect_commit_success().output(1);
         config.fee
-    }
-
-    /// The payloads of the events named `name` in `receipt`, decoded as `T`.
-    fn events<T: ScryptoDecode>(&self, receipt: &TransactionReceipt, name: &str) -> Vec<T> {
-        receipt
-            .expect_commit_success()
-            .application_events
-            .iter()
-            .filter(|(id, _)| self.ledger.event_name(id) == name)
-            .map(|(_, data)| scrypto_decode::<T>(data).unwrap())
-            .collect()
     }
 }
 
@@ -243,7 +87,7 @@ fn paused_swaps_still_allow_quotes_deposits_and_withdrawals() {
         s.swap(pair, base, dec!(10)).expect_specific_failure(is_panic("Swaps are paused"));
         s.call(pair, &[], "quote", manifest_args!(dec!(10), false)).expect_commit_success();
         s.add_liquidity(pair, quote, dec!(10)).expect_commit_success();
-        s.remove_base_liquidity(pair, dec!(10)).expect_commit_success();
+        s.remove_liquidity(pair, false, dec!(10)).expect_commit_success();
 
         // Pausing is idempotent
         s.call(pair, &[s.owner_badge], "pause_swaps", manifest_args!()).expect_commit_success();
@@ -267,7 +111,7 @@ fn paused_deposits_still_allow_swaps_and_withdrawals() {
         // Swaps donate their fee to the pool, which must not count as a (paused) deposit
         s.swap(pair, base, dec!(10)).expect_commit_success();
         s.swap(pair, quote, dec!(10)).expect_commit_success();
-        s.remove_base_liquidity(pair, dec!(10)).expect_commit_success();
+        s.remove_liquidity(pair, false, dec!(10)).expect_commit_success();
         if let Kind::Stable = pair.kind {
             s.call_with_tokens(pair, "donate_to_pool", base, dec!(1))
                 .expect_specific_failure(is_panic("Deposits are paused"));
@@ -309,7 +153,7 @@ fn guardian_can_pause_but_not_unpause() {
         s.call(pair, &[], "unpause_swaps", manifest_args!()).expect_specific_failure(is_auth_error);
 
         // Fully paused, liquidity can still be withdrawn
-        s.remove_base_liquidity(pair, dec!(10)).expect_commit_success();
+        s.remove_liquidity(pair, false, dec!(10)).expect_commit_success();
 
         s.call(pair, &[s.owner_badge], "unpause_swaps", manifest_args!()).expect_commit_success();
         s.call(pair, &[s.owner_badge], "unpause_deposits", manifest_args!()).expect_commit_success();

@@ -240,7 +240,7 @@ mod stablepair {
             let input_amount = input_bucket.amount();
             let input_is_quote = token_is_quote(input_bucket.resource_address(), self.base_address, self.quote_address);
             let quote = self.quote(input_amount, input_is_quote);
-            emit_swap_event(input_amount, quote.output, input_is_quote);
+            emit_swap_event(input_amount - quote.remainder, quote.output, input_is_quote);
 
             // Carry out the quote: pool allocations, the fee and the new state
             let output_address = if input_is_quote { self.base_address } else { self.quote_address };

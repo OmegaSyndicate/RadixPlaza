@@ -156,12 +156,17 @@ pub fn add_liquidity_to_pool(
         true => co_liquidity_bucket.expect("In shortage: co-liquidity required."),
         false => Bucket::new(counter_address),
     };
+    let input_address = input_bucket.resource_address();
     let (lp_bucket, remainder) = contribute_to_pool(pool, (input_bucket, co_liquidity));
+    let remainder: Option<Bucket> = remainder.map(Into::into);
 
-    let lp_amount = lp_bucket.amount();
-    Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount, lp_amount});
+    // Report what was added: change in the input token goes back to the caller
+    let change = remainder.as_ref()
+        .filter(|bucket| bucket.resource_address() == input_address)
+        .map_or(ZERO, |bucket| bucket.amount());
+    Runtime::emit_event(AddLiquidityEvent{is_quote, token_amount: input_amount - change, lp_amount: lp_bucket.amount()});
 
-    (lp_bucket.into(), remainder.map(Into::into))
+    (lp_bucket.into(), remainder)
 }
 
 /// Redeems the LP tokens in `lp_bucket` from `pool`, the base pool (`is_quote` false) or the quote pool (true).
@@ -182,11 +187,15 @@ pub fn remove_liquidity_from_pool(
     (main_bucket.into(), other_bucket.into())
 }
 
-/// Emits the `SwapEvent` of a trade of `input_amount` for `output_amount`, signed from the pair's point of view.
-pub fn emit_swap_event(input_amount: Decimal, output_amount: Decimal, input_is_quote: bool) {
+/// Emits the `SwapEvent` of a trade of `traded` input tokens, the input net of any remainder returned to the
+/// caller, for `output_amount`, signed from the pair's point of view. A swap that traded nothing emits no event.
+pub fn emit_swap_event(traded: Decimal, output_amount: Decimal, input_is_quote: bool) {
+    if traded == ZERO {
+        return;
+    }
     let (base_amount, quote_amount) = match input_is_quote {
-        true => (-output_amount, input_amount),
-        false => (input_amount, -output_amount),
+        true => (-output_amount, traded),
+        false => (traded, -output_amount),
     };
     Runtime::emit_event(SwapEvent{base_amount, quote_amount});
 }
