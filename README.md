@@ -139,7 +139,6 @@ differences:
 | Filtered values | Reference price and outgoing spot price | Outgoing spot price only |
 | Outgoing curve anchored at | Filtered reference price | The peg |
 | Minimum `k_in` | 0.001 | 0.0001 |
-| Fee | Fixed at instantiation | Updatable by the owner (`update_fee`) |
 | Donations | — | Public `donate_to_pool` |
 | Extra events | — | `PairCreatedEvent` on instantiation |
 
@@ -156,7 +155,8 @@ no liquidity until LPs add it.
 
 ## Configuration
 
-Both blueprints take a `PairConfig`, fixed at instantiation (except a stable pair's fee):
+Both blueprints take a `PairConfig`, fixed at instantiation except for the fee, which the owner can
+change with `update_fee`:
 
 | Field | Meaning | Constraint |
 |---|---|---|
@@ -165,8 +165,7 @@ Both blueprints take a `PairConfig`, fixed at instantiation (except a stable pai
 | `fee` | Fraction of the output paid to LPs | `0 ≤ fee < 0.1` |
 | `decay_factor` | Per-minute decay of the price filter | `0 ≤ decay_factor < 1` |
 
-`k_out` is kept away from 1 (other than 1 itself) for numerical stability. In addition, both tokens must
-have a divisibility of at least 6, and `PlazaPair` needs an `initial_price > 0`.
+Both tokens must have a divisibility of at least 6, and `PlazaPair` needs an `initial_price > 0`.
 
 Example parameters:
 
@@ -216,21 +215,51 @@ Both blueprints:
 | `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any change: unused input or co-liquidity. The only way to add liquidity: the pools accept contributions from the pair alone. |
 | `remove_liquidity(lp: Bucket)` | `(Bucket, Bucket)` | Redeems base-pool or quote-pool LP tokens, whichever `lp` holds. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
 | `get_state()` | `PairState` | Current trading state. |
+| `get_config()` | `PairConfig` | Current configuration, including the current fee. |
+| `get_pause_state()` | `PauseState` | Which actions are paused. |
 | `get_tokens()` | `(ResourceAddress, ResourceAddress)` | Base and quote token addresses. |
 | `get_pools()` | `(Global<TwoResourcePool>, Global<TwoResourcePool>)` | Base and quote pools (their `pool_unit` metadata holds the LP token address). |
+
+Admin methods, on both blueprints (see [Roles and pausing](#roles-and-pausing)):
+
+| Method | Access | Description |
+|---|---|---|
+| `update_fee(new_fee: Decimal)` | owner | Changes the trading fee (`0 ≤ fee < 0.1`). Emits `FeeUpdatedEvent`. |
+| `pause_swaps()` | guardian or owner | Pauses `swap`. |
+| `pause_deposits()` | guardian or owner | Pauses `add_liquidity` and `donate_to_pool`. |
+| `unpause_swaps()` | owner | Resumes `swap`. |
+| `unpause_deposits()` | owner | Resumes deposits. |
 
 `PlazaStablePair` only:
 
 | Method | Access | Description |
 |---|---|---|
-| `get_config()` | public | Returns the `PairConfig`. |
 | `donate_to_pool(donation: Bucket)` | public | Gives tokens to the LPs of their own pool. |
-| `update_fee(new_fee: Decimal)` | owner | Changes the trading fee (`0 ≤ fee < 0.1`). |
 
 All other methods are public. **Adding liquidity to a pool in shortage** requires `co_liquidity`: counter
 tokens in the pool's current ratio, since the pool holds both. Adding to a complete pool is single-sided;
 pass `None`. Co-liquidity passed when none is needed (for example because the shortage cleared between
 preview and execution) is returned as change.
+
+### Roles and pausing
+
+Both blueprints have the same two roles:
+
+- **Owner**: the `owner_role` passed at instantiation. Changes the fee, unpauses, assigns the guardian and
+  manages the component metadata (`name`, `description`, `tags`, `info_url` and `icon_url` are set at
+  instantiation and updatable; add `dapp_definition` per network).
+- **Guardian**: can pause, and nothing else. Meant for a hot key that can react quickly without holding the
+  owner badge. It starts as `deny_all`: the owner assigns it with `SET_ROLE` (see
+  [Assign the guardian](#assign-the-guardian)) and can change or revoke it the same way.
+
+Swaps and deposits are paused independently. A paused `swap`, `add_liquidity` or `donate_to_pool` fails
+with "Swaps are paused" or "Deposits are paused". Pausing and unpausing are idempotent, and each emits a
+`PauseUpdatedEvent` with the resulting state. What stays available:
+
+- `remove_liquidity` can never be paused, so LPs can always withdraw.
+- `quote` keeps working while swaps are paused, so **a paused pair still returns prices it will not
+  execute**. Check `get_pause_state` before routing through a pair.
+- Swaps keep working while deposits are paused: their fees are paid into the pools regardless.
 
 ### Types
 
@@ -243,6 +272,8 @@ preview and execution) is returned as change.
 | `target_ratio` | `Decimal` | Target ÷ actual reserves of the token in shortage (≥ 1) |
 | `last_outgoing` | `i64` | Unix time (rounded to the minute) of the last trade away from equilibrium |
 | `last_out_spot` | `Decimal` | Spot price reached by that trade, base in quote |
+
+`PauseState` — what `get_pause_state` returns: `swaps` and `deposits`, each `true` while paused.
 
 `TradeAllocation` — the amounts a swap moves: `base_base`, `base_quote` (base pool) and `quote_base`,
 `quote_quote` (quote pool), before the fee.
@@ -258,6 +289,8 @@ token's pool), `allocation` and `state` (after the trade, fee included).
 | `AddLiquidityEvent` | `is_quote`, `token_amount` (added, without change returned), `lp_amount` | `add_liquidity` |
 | `RemoveLiquidityEvent` | `is_quote`, `main_amount`, `other_amount`, `lp_amount` | `remove_liquidity` |
 | `PairCreatedEvent` | `base_address`, `quote_address`, `config` | `PlazaStablePair::instantiate_pair` |
+| `FeeUpdatedEvent` | `old_fee`, `new_fee` | `update_fee` |
+| `PauseUpdatedEvent` | `swaps_paused`, `deposits_paused` — the state after the change | the pause and unpause methods |
 
 ### Royalties
 
@@ -353,6 +386,20 @@ CALL_METHOD Address("${pair}") "remove_liquidity" Bucket("lp");
 CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
 ```
 
+### Assign the guardian
+
+The owner sets the guardian role to require a badge (here a fungible one):
+
+```rtm
+CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
+CALL_METHOD Address("${account}") "create_proof_of_amount" Address("${owner_badge}") Decimal("1");
+SET_ROLE
+    Address("${pair}")
+    Enum<0u8>()                 # the main module
+    "guardian"
+    Enum<2u8>(Enum<0u8>(Enum<0u8>(Enum<1u8>(Address("${guardian_badge}")))));   # require(guardian_badge)
+```
+
 ## Integration notes
 
 - **`quote` is an exact preview.** All trade logic lives in `quote`; `swap` only applies its result and
@@ -365,6 +412,8 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
 - **Partial fills.** The outgoing curve never fully drains a pool, but if the output token has no
   liquidity on the outgoing side (e.g. nobody has added any yet), `swap` trades what it can and returns
   the rest of the input as the second bucket.
+- **Paused pairs.** `quote` answers while swaps are paused; check `get_pause_state` (or watch
+  `PauseUpdatedEvent`) to tell a price from an executable route.
 - **Time resolution.** The filter works in whole minutes of ledger time; trades within the same minute
   see no decay.
 - **Off-chain math.** The crate also builds as a Rust library: `defiplaza::curves` (the pure curve
