@@ -283,3 +283,58 @@ fn dust_swap_without_net_output_returns_input() -> Result<(), RuntimeError> {
     })
 }
 
+/// A quote for an amount finer than the input token's divisibility, which no bucket can hold, trades only the whole
+/// units: the rest comes back in the remainder, never negative, and offered = allocated input + remainder exactly.
+/// Base has 6 decimals, quote 8. Covers the outgoing leg (equilibrium), the incoming leg (input token in shortage), a
+/// trade crossing equilibrium, and an amount below one unit.
+#[test]
+fn quote_trades_only_whole_units_of_the_input() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaPair,
+        _base_bucket: Bucket,
+        quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        let cases = [
+            // (offered, input_is_quote, whole units)
+            (dec!("1.0000001"), false, dec!("1")),
+            (dec!("0.123456789"), true, dec!("0.12345678")),
+            (dec!("0.0000009"), false, dec!("0")),
+        ];
+        let check = |env: &mut DefaultTestEnvironment, pair: &mut PlazaPair, when: &str| -> Result<(), RuntimeError> {
+            let mut all = cases.to_vec();
+            // Selling base in base shortage crosses equilibrium with this much
+            all.push((dec!("30.0000001"), false, dec!("30")));
+            for (offered, input_is_quote, units) in all {
+                let quote = pair.quote(offered, input_is_quote, env)?;
+                let a = quote.allocation;
+                let allocated = if input_is_quote { a.quote_quote + a.base_quote } else { a.base_base + a.quote_base };
+                assert!(quote.remainder >= dec!(0), "{}, {}: negative remainder {}", when, offered, quote.remainder);
+                assert!(
+                    allocated + quote.remainder == offered,
+                    "{}, {}: allocated {} + remainder {} != offered", when, offered, allocated, quote.remainder
+                );
+
+                // The excess changes nothing but the remainder
+                if units > dec!(0) {
+                    let whole = pair.quote(units, input_is_quote, env)?;
+                    assert!(
+                        quote.output == whole.output && quote.fee == whole.fee && quote.remainder == whole.remainder + offered - units,
+                        "{}, {}: differs from the quote for {}", when, offered, units
+                    );
+                    assert_same_state(&quote.state, &whole.state, "the excess");
+                } else {
+                    assert!(quote.output == dec!(0) && quote.remainder == offered, "{}, {}: traded below one unit", when, offered);
+                    assert_same_state(&quote.state, &pair.get_state(env)?, "a quote below one unit");
+                }
+            }
+            Ok(())
+        };
+
+        check(&mut env, pair, "at equilibrium")?;
+        // Buy base: base goes into shortage, so base input trades on the incoming curve
+        let _ = pair.swap(quote_bucket.take(dec!(20), &mut env)?, &mut env)?;
+        check(&mut env, pair, "in base shortage")?;
+        Ok(())
+    })
+}

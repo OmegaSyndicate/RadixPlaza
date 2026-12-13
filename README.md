@@ -359,7 +359,8 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
   return *in the same minute*. Prices can move between minutes (other trades, the decaying filter), so
   always guard swaps with `ASSERT_WORKTOP_CONTAINS`.
 - **Rounding favours the pool.** Amounts entering a pool are rounded up and amounts leaving it rounded
-  down, at the divisibility of the token concerned.
+  down, at the divisibility of the token concerned. `quote` accepts any `Decimal`, but trades only whole
+  units of the input token: anything finer is returned in the remainder.
 - **Partial fills.** The outgoing curve never fully drains a pool, but if the output token has no
   liquidity on the outgoing side (e.g. nobody has added any yet), `swap` trades what it can and returns
   the rest of the input as the second bucket.

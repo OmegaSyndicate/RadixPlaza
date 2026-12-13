@@ -115,7 +115,9 @@ pub fn oriented(price: Decimal, is_quote: bool) -> Decimal {
 /// * Without liquidity in the outgoing direction the input is only partly traded, and the pair is reset to
 ///   equilibrium.
 ///
-/// Amounts entering a pool are rounded up and amounts leaving it are rounded down, at the divisibility of the token
+/// Only whole units of the input token are traded: an `input_amount` finer than its divisibility, which no bucket
+/// can hold but this public preview accepts, is rounded down and the excess is part of the remainder. Amounts
+/// entering a pool are rounded up and amounts leaving it are rounded down, at the divisibility of the token
 /// concerned. The fee is a fraction of the output, rounded up, and goes to the output token's pool. A trade that
 /// would pay nothing out net of the fee is replaced by a full refund (`refund_without_output`).
 ///
@@ -128,6 +130,12 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
     let (input_pool, output_pool) = (pair.pool(input_is_quote), pair.pool(output_is_quote));
     let (input_divisibility, output_divisibility) = (pair.divisibility(input_is_quote), pair.divisibility(output_is_quote));
     let mut state = pair.state;
+
+    // Trade whole units only, so that no leg can allocate more than was offered
+    let tradable = input_amount.checked_round(input_divisibility, RoundingMode::ToZero).unwrap();
+    if tradable == ZERO {
+        return no_trade(input_amount, pair.state);
+    }
 
     // The trade starts on the curves of the pool in shortage, or of the output token's pool at equilibrium
     let factor = filter_factor(config.decay_factor, state.last_outgoing, now);
@@ -148,9 +156,9 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
         };
         let shortfall = target - actual;
 
-        if input_amount < shortfall {
-            incoming_in = input_amount;
-            incoming_out = calc_incoming(input_amount, target, actual, p_ref, config.k_in);
+        if tradable < shortfall {
+            incoming_in = tradable;
+            incoming_out = calc_incoming(tradable, target, actual, p_ref, config.k_in);
             state.target_ratio = calc_target_ratio(p_fit, actual + incoming_in, surplus - incoming_out, config.k_in);
         } else {
             // Equilibrium is reached: the whole surplus is paid out for the shortfall, and the rest of the trade
@@ -168,7 +176,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
     // Outgoing leg, on the output token's pool. At this point the output token is either in shortage or at
     // equilibrium, so the state's target ratio and last outgoing spot price are the output pool's.
     let (mut outgoing_in, mut outgoing_out) = (ZERO, ZERO);
-    let (actual, surplus) = match incoming_in < input_amount {
+    let (actual, surplus) = match incoming_in < tradable {
         true => pool_reserves(output_pool),
         false => (ZERO, ZERO),
     };
@@ -181,7 +189,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
         let spot = factor * last_spot + (ONE - factor) * incoming_spot;
         let virtual_target = calc_target_from_spot(spot.max(p_ref), p_ref, actual, config.k_out);
 
-        outgoing_in = input_amount - incoming_in;
+        outgoing_in = tradable - incoming_in;
         let amount_out = calc_outgoing(outgoing_in, virtual_target, actual, p_ref, config.k_out);
         outgoing_out = round_out(amount_out, output_divisibility);
 
@@ -206,7 +214,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
 
     // Without liquidity in the outgoing direction, the input is only partially traded
     let amount_traded = incoming_in + outgoing_in;
-    if amount_traded < input_amount {
+    if amount_traded < tradable {
         state = PairState::equilibrium(state.p0, now);
     }
 
@@ -259,13 +267,18 @@ fn state_after_fee(
 /// unchanged.
 fn refund_without_output(input_amount: Decimal, state: PairState, quote: Quote) -> Quote {
     match quote.output == ZERO && quote.remainder < input_amount {
-        true => Quote {
-            output: ZERO,
-            remainder: input_amount,
-            fee: ZERO,
-            allocation: TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO },
-            state,
-        },
+        true => no_trade(input_amount, state),
         false => quote,
+    }
+}
+
+/// A quote that returns the whole `input_amount` and leaves the pair in `state`.
+fn no_trade(input_amount: Decimal, state: PairState) -> Quote {
+    Quote {
+        output: ZERO,
+        remainder: input_amount,
+        fee: ZERO,
+        allocation: TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO },
+        state,
     }
 }
