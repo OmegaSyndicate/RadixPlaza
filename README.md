@@ -118,9 +118,15 @@ target in its state, which is what lets its reference price drift.
 
 ### Fees
 
-The fee is a fraction of the **output**. It is taken from the output bucket and deposited straight back
-into the pool the output came from, raising that pool's target: LPs earn it without any LP tokens being
-minted.
+The fee is a fraction of the **output**. It is taken from the output bucket and deposited into the pool
+of the **output token** (the pool whose primary token is the one bought), so its LPs earn it without any
+LP tokens being minted. If that token is in shortage, the deposit raises the pool's target as well.
+
+This holds even when the output did not come from that pool. A trade toward equilibrium is paid out of
+the surplus of the other pool, the one in shortage, and its fee still goes to the output token's pool,
+whose LPs are in balance. That is deliberate: it rewards LPs on both sides, so that liquidity is in
+place for when the pair is back at equilibrium. A pool without LPs collects fees all the same, and the
+first LP to deposit into it receives them.
 
 ### Stable pairs
 
