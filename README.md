@@ -211,8 +211,8 @@ Both blueprints:
 
 | Method | Returns | Description |
 |---|---|---|
-| `swap(input: Bucket)` | `(Bucket, Option<Bucket>)` | Trades base for quote or quote for base, depending on the input. Returns the output (net of fee) and any input that could not be traded for lack of liquidity. |
-| `quote(input_amount: Decimal, input_is_quote: bool)` | `(Decimal, Decimal, Decimal, TradeAllocation, PairState)` | Read-only preview of a swap: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade. |
+| `swap(input: Bucket)` | `(Bucket, Option<Bucket>)` | Trades base for quote or quote for base, depending on the input. Returns the output (net of fee) and any input that could not be traded for lack of liquidity. A trade that would pay out nothing net of the fee returns the whole input instead. |
+| `quote(input_amount: Decimal, input_is_quote: bool)` | `(Decimal, Decimal, Decimal, TradeAllocation, PairState)` | Read-only preview of a swap: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade. If the output net of the fee is zero, the whole input is the remainder and nothing changes. |
 | `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any unused input. The only way to add liquidity: the pools accept contributions from the pair alone. |
 | `remove_liquidity(lp: Bucket, is_quote: bool)` | `(Bucket, Bucket)` | Redeems base-pool (`is_quote = false`) or quote-pool LP tokens. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
 | `get_state()` | `PairState` | Current trading state. |

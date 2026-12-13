@@ -298,7 +298,8 @@ mod plazapair {
         /// # Returns
         /// Returns a tuple comprising:
         /// * `output_amount: Decimal` - The resultant amount of tokens possible to gain from the trade.
-        /// * `remainder: Decimal` - Any unspent portion of the input after the trade.
+        /// * `remainder: Decimal` - Any unspent portion of the input after the trade. If the trade would pay nothing
+        ///   out net of the fee, this is the whole input, with no fee, allocation or state change.
         /// * `fee: Decimal` - The fee incurred from the trade.
         /// * `allocation: TradeAllocation` - Denotes the adjustments in the liquidity pools following the trade.
         /// * `new_state: PairState` - The updated state of the trading pair after the trade.
@@ -483,7 +484,7 @@ mod plazapair {
             let remainder = input_amount - amount_traded;
             let allocation = TradeAllocation{base_base, base_quote, quote_base, quote_quote};
 
-            (output_amount - fee, remainder, fee, allocation, new_state)
+            refund_without_output(input_amount, self.state, (output_amount - fee, remainder, fee, allocation, new_state))
         }
 
         /// Returns the current state struct describing the pair state to the caller

@@ -309,7 +309,8 @@ mod stablepair {
         ///
         /// # Returns
         /// * `output_amount: Decimal` - The output, net of the fee.
-        /// * `remainder: Decimal` - The part of the input that can't be traded for lack of liquidity.
+        /// * `remainder: Decimal` - The part of the input that can't be traded for lack of liquidity. If the trade would
+        ///   pay nothing out net of the fee, this is the whole input, with no fee, allocation or state change.
         /// * `fee: Decimal` - The fee, in output tokens.
         /// * `allocation: TradeAllocation` - The amounts each pool receives and pays out.
         /// * `new_state: PairState` - The state of the pair after the trade.
@@ -425,7 +426,8 @@ mod stablepair {
                 },
             };
 
-            (output_amount - fee, input_amount - amount_traded, fee, allocation, state)
+            let quote = (output_amount - fee, input_amount - amount_traded, fee, allocation, state);
+            refund_without_output(input_amount, self.state, quote)
         }
 
         /// Returns the current state of the pair.

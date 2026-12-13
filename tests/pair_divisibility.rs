@@ -241,3 +241,50 @@ fn adds_small_amount_during_small_base_shortage() -> Result<(), RuntimeError> {
         Ok(())
     })
 }
+/// A fill whose output rounds to nothing, before or after the fee, must not keep the input: the whole input comes
+/// back, no fee is taken and the pair's state is unchanged. Checked at equilibrium (outgoing leg) and in shortage
+/// of the input token (incoming leg).
+#[test]
+fn dust_swap_without_net_output_returns_input() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaPair,
+        base_bucket: Bucket,
+        quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        for setup in [None, Some(dec!(10))] {
+            if let Some(amount) = setup {
+                // Sell base, leaving quote in shortage: quote input then trades on the incoming curve
+                let _ = pair.swap(base_bucket.take(amount, &mut env)?, &mut env)?;
+            }
+            // One unit of the 8-decimal quote buys less than one unit of the 6-decimal base; 1.5 millionths buy
+            // exactly one unit on either curve, which the 2% fee (rounded up) takes in full.
+            for amount in [dec!("0.00000001"), dec!("0.0000015")] {
+                let before = pair.get_state(&mut env)?;
+                let (output, remainder, fee, allocation, state) = pair.quote(amount, true, &mut env)?;
+                assert!(output == dec!(0) && remainder == amount && fee == dec!(0), "quote of {}: {} out, {} back, {} fee", amount, output, remainder, fee);
+                assert!(
+                    allocation.base_base == dec!(0) && allocation.base_quote == dec!(0)
+                        && allocation.quote_base == dec!(0) && allocation.quote_quote == dec!(0),
+                    "quote of {} allocated something", amount
+                );
+                assert_same_state(&state, &before, "quote");
+
+                let (out, back) = pair.swap(quote_bucket.take(amount, &mut env)?, &mut env)?;
+                assert!(out.amount(&mut env)? == dec!(0), "swap of {} paid out", amount);
+                let back = back.expect("input should come back");
+                assert!(back.amount(&mut env)? == amount, "swap of {} kept part of the input", amount);
+                assert_same_state(&pair.get_state(&mut env)?, &before, "swap");
+            }
+        }
+        Ok(())
+    })
+}
+
+fn assert_same_state(a: &PairState, b: &PairState, what: &str) {
+    assert!(
+        a.p0 == b.p0 && a.shortage == b.shortage && a.target_ratio == b.target_ratio
+            && a.last_outgoing == b.last_outgoing && a.last_out_spot == b.last_out_spot,
+        "{} changed the state", what
+    );
+}

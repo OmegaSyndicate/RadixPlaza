@@ -245,6 +245,26 @@ pub fn donate_to_own_pool(
     pool.protected_deposit(donation_bucket.as_fungible());
 }
 
+/// Applied to the result of a `quote`: if the trade would take input but pay nothing out, net of the fee, it is
+/// replaced by a full refund. The whole input comes back as remainder, without fee or allocation, and the pair keeps
+/// `state`, its state before the quote. Without this a dust input whose output rounds to zero (or to the fee) would
+/// be kept by the pools. A quote that traded nothing, for lack of liquidity in the outgoing direction, is returned
+/// unchanged.
+pub fn refund_without_output(
+    input_amount: Decimal,
+    state: PairState,
+    quote: (Decimal, Decimal, Decimal, TradeAllocation, PairState),
+) -> (Decimal, Decimal, Decimal, TradeAllocation, PairState) {
+    let (output, remainder, _fee, _allocation, _new_state) = quote;
+    match output == ZERO && remainder < input_amount {
+        true => {
+            let allocation = TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO };
+            (ZERO, input_amount, ZERO, allocation, state)
+        }
+        false => quote,
+    }
+}
+
 /// Returns `bucket` if it holds anything, and drops it otherwise.
 pub fn non_empty(bucket: Bucket) -> Option<Bucket> {
     match bucket.is_empty() {
