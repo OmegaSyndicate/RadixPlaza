@@ -258,25 +258,6 @@ pub fn state_after_donation(state: PairState, donation_is_quote: bool, actual: D
     state
 }
 
-/// The state after a trade's `fee` is donated to the output token's pool: `state` is the state after the trade
-/// itself, and `allocation` what the trade pays out of each pool, so the pool's reserves are read as they will be
-/// once the trade is applied.
-pub fn state_after_fee(
-    state: PairState,
-    base_pool: &Global<TwoResourcePool>,
-    quote_pool: &Global<TwoResourcePool>,
-    allocation: &TradeAllocation,
-    input_is_quote: bool,
-    fee: Decimal,
-) -> PairState {
-    let (pool, paid_out) = match input_is_quote {
-        true => (base_pool, allocation.base_base),
-        false => (quote_pool, allocation.quote_quote),
-    };
-    let actual = pool_reserves(pool).0 - paid_out;
-    state_after_donation(state, !input_is_quote, actual, fee)
-}
-
 /// Deposits the tokens in `donation_bucket` into `pool`, their own pool, to the benefit of its liquidity providers,
 /// and updates `state` as `state_after_donation` describes.
 ///
@@ -293,24 +274,6 @@ pub fn donate_to_own_pool(
     let actual = pool_reserves(pool).0;
     *state = state_after_donation(*state, donation_is_quote, actual, donation_bucket.amount());
     pool.protected_deposit(donation_bucket.as_fungible());
-}
-
-/// Applied to the result of a `quote`: if the trade would take input but pay nothing out, net of the fee, it is
-/// replaced by a full refund. The whole input comes back as remainder, without fee or allocation, and the pair keeps
-/// `state`, its state before the quote. Without this a dust input whose output rounds to zero (or to the fee) would
-/// be kept by the pools. A quote that traded nothing, for lack of liquidity in the outgoing direction, is returned
-/// unchanged.
-pub fn refund_without_output(input_amount: Decimal, state: PairState, quote: Quote) -> Quote {
-    match quote.output == ZERO && quote.remainder < input_amount {
-        true => Quote {
-            output: ZERO,
-            remainder: input_amount,
-            fee: ZERO,
-            allocation: TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO },
-            state,
-        },
-        false => quote,
-    }
 }
 
 /// Returns `bucket` if it holds anything, and drops it otherwise.

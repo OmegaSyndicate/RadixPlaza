@@ -1,8 +1,8 @@
 use scrypto::prelude::*;
 use crate::constants::*;
-use crate::curves::*;
 use crate::events::*;
 use crate::helpers::*;
+use crate::trade::*;
 use crate::types::*;
 
 #[blueprint]
@@ -254,204 +254,36 @@ mod plazapair {
             (output_bucket, non_empty(input_bucket))
         }
 
-        /// Generates a quotation from the AMM for a token swap operation considering the amount of the input tokens 
-        /// and whether the type of those tokens is Quote or Base. Calculates and returns the possible outcome 
-        /// amount after trade, any remaining amount from the input tokens after the trade, the transaction fee 
-        /// applied, allocated changes to liquidity pools, and the updated state of the pair. The function ensures
-        /// that the input amount is greater than zero and that the traded amount doesn't exceed the input amount.
+        /// Previews a swap of `input_amount` quote (`input_is_quote`) or base tokens without executing it: the output
+        /// net of the fee, the untraded remainder, the fee, the per-pool allocation and the pair's state afterwards,
+        /// fee included. `swap` does exactly this. If the trade would pay nothing out net of the fee, the whole input
+        /// is the remainder, with no fee, allocation or state change.
         ///
-        /// # Arguments
-        /// * `input_amount: Decimal` - Denotes the volume of tokens to be traded.
-        /// * `input_is_quote: bool` - Indicates if the input token type is quote, 'false' for base tokens.
-        ///
-        /// # Returns
-        /// A `Quote`: the output net of the fee, the untraded remainder, the fee, the per-pool allocation and the
-        /// state after the trade, fee included. `swap` does exactly this. If the trade would pay nothing out net of
-        /// the fee, the whole input is the remainder, with no fee, allocation or state change.
+        /// The trade logic is shared with the other pair blueprint (`quote_trade` in `trade.rs`); this pair's
+        /// reference price drifts with the market: it is refitted from the reserves and filtered over time.
         ///
         /// # Panics
-        /// The function will panic if:
-        /// * The `input_amount` is zero or less.
+        /// If `input_amount` is not positive.
         pub fn quote(
             &self,
             input_amount: Decimal,
             input_is_quote: bool
         ) -> Quote {
-            assert!(input_amount > ZERO, "Invalid input amount");
-            let mut new_state = self.state;
+            let now = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
+            quote_trade(&self.view(), input_amount, input_is_quote, now)
+        }
 
-            // Check which pool we're workings with and extract relevant values
-            let (mut pool, old_pref, incoming) = self.select_pool(&new_state, input_is_quote);
-            let (mut actual, surplus) = pool_reserves(pool);
-            let shortfall = new_state.target_ratio * actual - actual;
-
-            // Compute time since previous trade and resulting decay factor for the filter
-            let t = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
-            let factor = filter_factor(self.config.decay_factor, new_state.last_outgoing, t);
-
-            // Caculate the filtered reference price. The steady-state estimate `surplus / shortfall` is only as good
-            // as the recorded shortfall, which is derived from `target_ratio` and so truncated to 1e-18 of the
-            // reserves: an outgoing trade below that resolution is forgotten while its input stays in the pool as
-            // surplus. Two guards keep such unmatched surplus from moving the reference price:
-            // * below a shortfall of `MIN_FIT_SHORTFALL` of the reserves the estimate is not refitted, which bounds
-            //   the relative error a single lost atto of ratio can cause to 1e-9;
-            // * the estimate is clamped to the prices the pool actually traded at since it left equilibrium, from
-            //   the stored reference price up to the last outgoing spot price. Honest trades always fit inside it.
-            let last_spot = match pool == &self.base_pool {
-                true => new_state.last_out_spot,
-                false => ONE / new_state.last_out_spot,
-            };
-            let mut p_ref_ss = match shortfall > ZERO && new_state.target_ratio - ONE > MIN_FIT_SHORTFALL {
-                true => calc_p0_from_curve(shortfall, surplus, new_state.target_ratio, self.config.k_in)
-                    .min(last_spot)
-                    .max(old_pref),
-                false => old_pref,
-            };
-            let mut p_ref = factor * old_pref + (ONE - factor) * p_ref_ss;
-
-            // Define running counters
-            let mut amount_traded = ZERO;
-            let mut output_amount = ZERO;
-            let (mut base_base, mut base_quote, mut quote_base, mut quote_quote) = (ZERO, ZERO, ZERO, ZERO);
-
-            // Handle the incoming case (trading towards equilibrium). We project the current reserves on the
-            // incoming curve by calculating a adjusted target value to reach equilibrium and spend all surplus
-            // counter tokens. If we go past equilibrium, we update state accordingly. Note that we ignore the
-            // stored target value to elegantly deal with the excess tokens from earlier from the sparser
-            // liquidity on the curve trading away from equilibrium.
-            if incoming {
-                let adjusted_target = match actual > ZERO {
-                    true => calc_target_ratio(p_ref, actual, surplus, self.config.k_in) * actual,
-                    false => ZERO,
-                };
-                let adjusted_shortfall = adjusted_target - actual;
-
-                // If we add more than required to reach equilibrium, we reset to equilibrium and continue the
-                // trade on the outgoing curve below.
-                if input_amount < adjusted_shortfall {
-                    // If we stay in the same shortage situation, we calculate according to the incoming curve.
-                    output_amount = calc_incoming(
-                        input_amount,
-                        adjusted_target,
-                        actual,
-                        p_ref,
-                        self.config.k_in,
-                    );
-                    amount_traded = input_amount;
-
-                    // Update target ratio (mop up excess surplus tokens into target)
-                    let new_actual = actual + input_amount;
-                    let new_surplus = surplus - output_amount;
-                    new_state.target_ratio = calc_target_ratio(p_ref_ss, new_actual, new_surplus, self.config.k_in);
-                } else {
-                    // Set to equilibrium (at the reference price, which the state keeps base in quote) and switch pools
-                    let (next_pool, p0) = match pool == &self.base_pool {
-                        true => (&self.quote_pool, p_ref),
-                        false => (&self.base_pool, ONE / p_ref),
-                    };
-                    new_state = PairState::equilibrium(p0, new_state.last_outgoing);
-                    pool = next_pool;
-                    actual = pool_reserves(pool).0;
-
-                    // Update running parameters for possible outgoing leg
-                    output_amount = surplus;
-                    amount_traded = adjusted_shortfall;
-                    p_ref = ONE / p_ref;
-                    p_ref_ss = p_ref;
-                }
+        /// What the trade engine reads of this pair.
+        fn view(&self) -> PairView<'_> {
+            PairView {
+                model: PriceModel::Drifting,
+                config: &self.config,
+                state: self.state,
+                base_pool: &self.base_pool,
+                quote_pool: &self.quote_pool,
+                base_divisibility: self.base_divisibility,
+                quote_divisibility: self.quote_divisibility,
             }
-
-            // Allocate pool changes
-            match input_is_quote {
-                true => {
-                    quote_base = round_out(output_amount, self.base_divisibility);
-                    quote_quote = round_in(amount_traded, self.quote_divisibility);
-                    output_amount = quote_base;
-                    amount_traded = quote_quote;
-                },
-                false => {
-                    base_base = round_in(amount_traded, self.base_divisibility);
-                    base_quote = round_out(output_amount, self.quote_divisibility);
-                    amount_traded = base_base;
-                    output_amount = base_quote;
-                }
-            };
-
-            // Handle the trading away from equilbrium case
-            if amount_traded < input_amount && actual > ZERO {
-                let last_outgoing_spot = match pool == &self.base_pool {
-                    true => new_state.last_out_spot,
-                    false => ONE / new_state.last_out_spot,
-                };
-
-                // Anchor the outgoing curve at the filtered spot price by finding its virtual target at the filtered
-                // reference price. Mathematically the filtered spot is never below `p_ref`: both are blended with the
-                // same factor, the last outgoing spot sits on a curve anchored at the stored `p0`, and the incoming
-                // spot is at least `p_ref_ss`. The clamp only absorbs Decimal rounding, e.g. right after crossing
-                // equilibrium, where `factor * p_ref + (1 - factor) * p_ref` can come out an atto below `p_ref`.
-                let incoming_spot = calc_spot(p_ref_ss, new_state.target_ratio, self.config.k_in);
-                let outgoing_spot = factor * last_outgoing_spot + (ONE - factor) * incoming_spot;
-                let virtual_target = calc_target_from_spot(
-                    outgoing_spot.max(p_ref),
-                    p_ref,
-                    actual,
-                    self.config.k_out,
-                );
-
-                // Calculate output amount based on outgoing curve
-                let outgoing_amount = calc_outgoing(
-                    input_amount - amount_traded,
-                    virtual_target,
-                    actual,
-                    p_ref,
-                    self.config.k_out,
-                );
-
-                // Calculate new values and allocate pool changes
-                let new_actual = actual - outgoing_amount;
-                match input_is_quote {
-                    true => {
-                        base_base = round_out(outgoing_amount, self.base_divisibility);
-                        base_quote = input_amount - amount_traded;
-                        output_amount += base_base;
-                    },
-                    false => {
-                        quote_base = input_amount - amount_traded;
-                        quote_quote = round_out(outgoing_amount, self.quote_divisibility);
-                        output_amount += quote_quote;
-                    }
-                };
-                amount_traded = input_amount;
-
-                // Update pair state variables. The real target stays the same, so its ratio grows. This is what lets
-                // the reference price drift: the sparser outgoing curve leaves more surplus than the incoming curve
-                // would for this target, so refitting the incoming curve on the next trade yields a shifted
-                // `p_ref_ss`. (Refitting the target at `p_ref` instead, as `PlazaStablePair` does, would freeze p0.)
-                // The virtual target only serves to record the spot price reached on the outgoing curve.
-                let target = actual * new_state.target_ratio;
-                let new_out_spot = calc_spot(p_ref, virtual_target / new_actual, self.config.k_out);
-                new_state.last_outgoing = t;
-                new_state.target_ratio = target / new_actual;
-                (new_state.shortage, new_state.last_out_spot, new_state.p0) = match pool == &self.base_pool {
-                    true => (Shortage::BaseShortage, new_out_spot, p_ref),
-                    false => (Shortage::QuoteShortage, ONE / new_out_spot, ONE / p_ref),
-                };
-            }
-
-            // No liquidity in outgoing direction, reset to equilibrium
-            if amount_traded < input_amount {
-                new_state = PairState::equilibrium(new_state.p0, t);
-            }
-
-            // Calculate output variables
-            let fee_divisibility = if input_is_quote { self.base_divisibility } else { self.quote_divisibility };
-            let fee = round_in(self.config.fee * output_amount, fee_divisibility);
-            let remainder = input_amount - amount_traded;
-            let allocation = TradeAllocation{base_base, base_quote, quote_base, quote_quote};
-            let state = state_after_fee(new_state, &self.base_pool, &self.quote_pool, &allocation, input_is_quote, fee);
-
-            let quote = Quote { output: output_amount - fee, remainder, fee, allocation, state };
-            refund_without_output(input_amount, self.state, quote)
         }
 
         /// Returns the current state struct describing the pair state to the caller
@@ -538,30 +370,5 @@ mod plazapair {
             emit_pause_event(&self.paused);
         }
 
-        /// Determines the liquidity pool to be used and its affiliated target ratio based on the current pair state 
-        /// and whether the input token type is Quote or Base. Additionally, it identifies if there is a need to 
-        /// invert the operational mode of the pool based on the token type and its corresponding shortage.
-        ///
-        /// # Arguments
-        /// * `state: &PairState` - Reference to the current Pair State.
-        /// * `input_is_quote: bool` - Flag indicating if the input token type is quote ('false' for base tokens).
-        ///
-        /// # Returns
-        /// A tuple consisting of:
-        /// * `&Global<TwoResourcePool>` - The chosen liquidity pool reference.
-        /// * `Decimal` - The target ratio associated with the selected pool.
-        /// * `bool` - A boolean value indicating whether the resource pool's inputs require inversion.
-        fn select_pool(&self, state: &PairState, input_is_quote: bool) -> (&Global<TwoResourcePool>, Decimal, bool) {
-            let p_ref = state.p0;
-            let p_ref_inv = ONE / p_ref;
-            match (state.shortage, input_is_quote) {
-                (Shortage::BaseShortage, true) => (&self.base_pool, p_ref, false),
-                (Shortage::BaseShortage, false) => (&self.base_pool, p_ref, true),
-                (Shortage::Equilibrium, true) => (&self.base_pool, p_ref, false),
-                (Shortage::Equilibrium, false) => (&self.quote_pool, p_ref_inv, false),
-                (Shortage::QuoteShortage, true) => (&self.quote_pool, p_ref_inv, true),
-                (Shortage::QuoteShortage, false) => (&self.quote_pool, p_ref_inv, false),
-            }
-        }
     }
 }

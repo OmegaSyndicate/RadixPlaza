@@ -5,4 +5,5 @@ pub mod curves;
 
 mod constants;
 mod helpers;
+mod trade;
 mod events;

@@ -1,23 +1,14 @@
 use scrypto::prelude::*;
 use crate::constants::*;
-use crate::curves::*;
 use crate::events::*;
 use crate::helpers::*;
+use crate::trade::*;
 use crate::types::*;
 
 /// The equilibrium price of a stable pair, base in quote. Unlike in a `PlazaPair` the reference price never moves:
 /// `p0` and the spot price at equilibrium are always `PEG`. Base and quote are pegged one to one, but the pricing
 /// works for any peg (see `tests/stablepair_peg.rs`, whose expectations are all relative to `p0`).
 const PEG: Decimal = ONE;
-
-/// The equilibrium price of a pool's own token in its counter token, which is what the curves work with: `PEG` for
-/// the base pool and its inverse for the quote pool.
-fn pool_peg(is_quote: bool) -> Decimal {
-    match is_quote {
-        true => ONE / PEG,
-        false => PEG,
-    }
-}
 
 /// The pair state at equilibrium: no shortage and the spot price back at the peg.
 fn equilibrium_state(last_outgoing: i64) -> PairState {
@@ -276,30 +267,13 @@ mod stablepair {
             donate_to_own_pool(&mut self.state, &mut pool, address, donation_bucket, donation_is_quote);
         }
 
-        /// Computes a swap of `input_amount` tokens without executing it. This is where all trade logic lives:
-        /// `swap` applies the result as is.
+        /// Previews a swap of `input_amount` quote (`input_is_quote`) or base tokens without executing it: the output
+        /// net of the fee, the untraded remainder, the fee, the per-pool allocation and the pair's state afterwards,
+        /// fee included. `swap` does exactly this. If the trade would pay nothing out net of the fee, the whole input
+        /// is the remainder, with no fee, allocation or state change.
         ///
-        /// A trade consists of up to two legs:
-        ///
-        /// * The incoming leg, if the input token is in shortage: trading towards equilibrium along the `k_in` curve
-        ///   in the input token's pool, which receives the input and pays out its surplus counter tokens. If the input
-        ///   suffices to reach equilibrium, the pair is reset to equilibrium and the rest of the input continues on
-        ///   the outgoing leg.
-        /// * The outgoing leg: trading away from equilibrium along the `k_out` curve in the output token's pool. Its
-        ///   curve is anchored at the filtered spot price, which decays from the spot price after the last outgoing
-        ///   trade towards the spot price of the incoming curve.
-        ///
-        /// Amounts entering a pool are rounded up and amounts leaving it are rounded down, at the divisibility of
-        /// the token concerned.
-        ///
-        /// # Arguments
-        /// * `input_amount` - The amount of input tokens.
-        /// * `input_is_quote` - Whether the input tokens are quote (true) or base (false) tokens.
-        ///
-        /// # Returns
-        /// A `Quote`: the output net of the fee, the untraded remainder, the fee, the per-pool allocation and the
-        /// state after the trade, fee included. `swap` does exactly this. If the trade would pay nothing out net of
-        /// the fee, the whole input is the remainder, with no fee, allocation or state change.
+        /// The trade logic is shared with the other pair blueprint (`quote_trade` in `trade.rs`); this pair's
+        /// reference price is fixed at the peg.
         ///
         /// # Panics
         /// If `input_amount` is not positive.
@@ -308,114 +282,21 @@ mod stablepair {
             input_amount: Decimal,
             input_is_quote: bool
         ) -> Quote {
-            assert!(input_amount > ZERO, "Invalid input amount");
-            let config = &self.config;
-            let mut state = self.state;
+            let now = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
+            quote_trade(&self.view(), input_amount, input_is_quote, now)
+        }
 
-            let (input_pool, output_pool) = match input_is_quote {
-                true => (&self.quote_pool, &self.base_pool),
-                false => (&self.base_pool, &self.quote_pool),
-            };
-            let (input_divisibility, output_divisibility) = match input_is_quote {
-                true => (self.quote_divisibility, self.base_divisibility),
-                false => (self.base_divisibility, self.quote_divisibility),
-            };
-            let (input_peg, output_peg) = (pool_peg(input_is_quote), pool_peg(!input_is_quote));
-            let input_in_shortage = state.in_shortage(input_is_quote);
-
-            // Decay of the spot price filter since the last outgoing trade, per whole minute
-            let t = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
-            let factor = filter_factor(config.decay_factor, state.last_outgoing, t);
-
-            // Incoming leg. The target is recomputed from the reserves rather than taken from the state, which puts
-            // the reserves on the incoming curve and so mops up the excess surplus left by the sparser outgoing curve.
-            let (mut incoming_in, mut incoming_out) = (ZERO, ZERO);
-            if input_in_shortage {
-                let (actual, surplus) = pool_reserves(input_pool);
-                let target = match actual > ZERO {
-                    true => calc_target_ratio(input_peg, actual, surplus, config.k_in) * actual,
-                    false => ZERO,
-                };
-                let shortfall = target - actual;
-
-                if input_amount < shortfall {
-                    incoming_in = input_amount;
-                    incoming_out = calc_incoming(input_amount, target, actual, input_peg, config.k_in);
-                    state.target_ratio = calc_target_ratio(input_peg, actual + incoming_in, surplus - incoming_out, config.k_in);
-                } else {
-                    // Equilibrium is reached: the whole surplus is paid out for the shortfall
-                    incoming_in = shortfall;
-                    incoming_out = surplus;
-                    state = equilibrium_state(state.last_outgoing);
-                }
-                incoming_in = round_in(incoming_in, input_divisibility);
-                incoming_out = round_out(incoming_out, output_divisibility);
+        /// What the trade engine reads of this pair.
+        fn view(&self) -> PairView<'_> {
+            PairView {
+                model: PriceModel::Pegged,
+                config: &self.config,
+                state: self.state,
+                base_pool: &self.base_pool,
+                quote_pool: &self.quote_pool,
+                base_divisibility: self.base_divisibility,
+                quote_divisibility: self.quote_divisibility,
             }
-
-            // Outgoing leg, for whatever input is left. At this point the output token is either in shortage or
-            // at equilibrium, so the state's target ratio and last outgoing spot price are the output pool's.
-            let (mut outgoing_in, mut outgoing_out) = (ZERO, ZERO);
-            let (actual, surplus) = match incoming_in < input_amount {
-                true => pool_reserves(output_pool),
-                false => (ZERO, ZERO),
-            };
-            if actual > ZERO {
-                // Having just reached equilibrium, any surplus dust left in the output pool is disregarded.
-                let surplus = if input_in_shortage { ZERO } else { surplus };
-
-                // The state's spot price is always base in quote; the output pool's is in its own token.
-                let last_out_spot = match input_is_quote {
-                    true => state.last_out_spot,
-                    false => ONE / state.last_out_spot,
-                };
-
-                // Anchor the outgoing curve at the filtered spot price by finding its virtual target
-                let incoming_spot = calc_spot(output_peg, state.target_ratio, config.k_in);
-                let spot = factor * last_out_spot + (ONE - factor) * incoming_spot;
-                let virtual_target = calc_target_from_spot(spot, output_peg, actual, config.k_out);
-
-                outgoing_in = input_amount - incoming_in;
-                let amount_out = calc_outgoing(outgoing_in, virtual_target, actual, output_peg, config.k_out);
-                outgoing_out = round_out(amount_out, output_divisibility);
-
-                // Store the target ratio of the incoming curve and the spot price on the outgoing curve
-                let new_actual = actual - amount_out;
-                let new_spot = calc_spot(output_peg, virtual_target / new_actual, config.k_out);
-                state.target_ratio = calc_target_ratio(output_peg, new_actual, surplus + outgoing_in, config.k_in);
-                (state.shortage, state.last_out_spot) = match input_is_quote {
-                    true => (Shortage::BaseShortage, new_spot),
-                    false => (Shortage::QuoteShortage, ONE / new_spot),
-                };
-                state.last_outgoing = t;
-            }
-
-            // Without liquidity in the outgoing direction, the input is only partially traded
-            let amount_traded = incoming_in + outgoing_in;
-            if amount_traded < input_amount {
-                state = equilibrium_state(t);
-            }
-
-            let output_amount = incoming_out + outgoing_out;
-            let fee = round_in(config.fee * output_amount, output_divisibility);
-            let allocation = match input_is_quote {
-                true => TradeAllocation {
-                    quote_quote: incoming_in,
-                    quote_base: incoming_out,
-                    base_quote: outgoing_in,
-                    base_base: outgoing_out,
-                },
-                false => TradeAllocation {
-                    base_base: incoming_in,
-                    base_quote: incoming_out,
-                    quote_base: outgoing_in,
-                    quote_quote: outgoing_out,
-                },
-            };
-
-            let state = state_after_fee(state, &self.base_pool, &self.quote_pool, &allocation, input_is_quote, fee);
-
-            let quote = Quote { output: output_amount - fee, remainder: input_amount - amount_traded, fee, allocation, state };
-            refund_without_output(input_amount, self.state, quote)
         }
 
         /// Returns the current state of the pair.

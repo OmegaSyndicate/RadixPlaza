@@ -404,8 +404,9 @@ the Radix Developer Console), then instantiate pairs from the resulting package 
 src/
   pair.rs          PlazaPair blueprint
   stablepair.rs    PlazaStablePair blueprint
+  trade.rs         The trade engine behind both blueprints' quote and swap
   curves.rs        Pure curve mathematics (no ledger access)
-  helpers.rs       Code shared by both blueprints: pools, liquidity, allocation, rounding
+  helpers.rs       Code shared by both blueprints: pools, liquidity, applying a quote, rounding
   types.rs         PairConfig, PairState, Shortage, TradeAllocation, Quote
   events.rs        Emitted events
   constants.rs     Parameter bounds and the swap royalty
