@@ -104,6 +104,23 @@ pub struct PauseState {
     pub deposits: bool,
 }
 
+/// The result of a `quote`, and exactly what the matching `swap` does.
+///
+/// * `output`: The output the trader receives, net of the fee.
+/// * `remainder`: The part of the input that is not traded, returned to the trader. This is the whole input when the
+///   trade would pay nothing out net of the fee.
+/// * `fee`: The fee, in output tokens. It is deposited into the output token's pool, to the benefit of its LPs.
+/// * `allocation`: The amounts each pool receives and pays out, before the fee.
+/// * `state`: The state of the pair after the trade, fee included.
+#[derive(ScryptoSbor, Copy, Clone)]
+pub struct Quote {
+    pub output: Decimal,
+    pub remainder: Decimal,
+    pub fee: Decimal,
+    pub allocation: TradeAllocation,
+    pub state: PairState,
+}
+
 /// `TradeAllocation` is a struct representing the amount of change in tokens 
 /// from the base and quote pools during a trade.
 ///

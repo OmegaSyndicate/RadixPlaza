@@ -205,7 +205,7 @@ fn round_trip_then_cross(push: Decimal, wait_minutes: i64, size: Decimal) -> Res
     for _ in 0..200 {
         let mid = (lo + hi) / dec!(2);
         if mid == lo || mid == hi { break; }
-        let (_, _, _, _, q_state) = ctx.pair.quote(mid, false, &mut ctx.env)?;
+        let q_state = ctx.pair.quote(mid, false, &mut ctx.env)?.state;
         match q_state.shortage == Shortage::BaseShortage {
             true => lo = mid,
             false => hi = mid,
@@ -220,7 +220,7 @@ fn round_trip_then_cross(push: Decimal, wait_minutes: i64, size: Decimal) -> Res
     // 3. Record a tiny shortfall: take the first size whose quote has a nonnegative output and raises the ratio
     for i in 1..=100 {
         let amount = dec!("0.000000000001") * Decimal::from(i);
-        let (q_out, _, _, _, q_state) = ctx.pair.quote(amount, true, &mut ctx.env)?;
+        let Quote { output: q_out, state: q_state, .. } = ctx.pair.quote(amount, true, &mut ctx.env)?;
         if q_out >= ZERO && q_state.target_ratio > ONE {
             received += ctx.swap(amount, true)?;
             spent += amount;
@@ -259,10 +259,10 @@ fn round_trip_then_tiny_shortfall_keeps_price() -> Result<(), RuntimeError> {
 /// Returns (fresh one-unit quote, one-unit quote a week after a single `fill`, p0 in that later quote's state).
 fn quote_after_fill(liquidity: Decimal, fill: Decimal, input_is_quote: bool) -> Result<(Decimal, Decimal, Decimal), RuntimeError> {
     let mut ctx = Ctx::new(dec!("0.003"), liquidity)?;
-    let (fresh, ..) = ctx.pair.quote(ONE, input_is_quote, &mut ctx.env)?;
+    let fresh = ctx.pair.quote(ONE, input_is_quote, &mut ctx.env)?.output;
     ctx.swap(fill, input_is_quote)?;
     ctx.advance(7 * 24 * 3600);
-    let (later, _, _, _, state) = ctx.pair.quote(ONE, input_is_quote, &mut ctx.env)?;
+    let Quote { output: later, state, .. } = ctx.pair.quote(ONE, input_is_quote, &mut ctx.env)?;
     Ok((fresh, later, state.p0))
 }
 

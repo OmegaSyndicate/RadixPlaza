@@ -161,8 +161,8 @@ fn spread_closes_after_decay() -> Result<(), RuntimeError> {
     let tiny = dec!(0.0001);
     let round_trip_rate = |s: &mut Setup| -> Result<Decimal, RuntimeError> {
         // Selling base continues away from equilibrium, buying it back goes towards it.
-        let (quote_out, ..) = s.pair.quote(tiny, false, &mut s.env)?;
-        let (base_out, ..) = s.pair.quote(tiny, true, &mut s.env)?;
+        let quote_out = s.pair.quote(tiny, false, &mut s.env)?.output;
+        let base_out = s.pair.quote(tiny, true, &mut s.env)?.output;
         Ok((quote_out / tiny) * (base_out / tiny))
     };
 

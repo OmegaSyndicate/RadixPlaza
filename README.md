@@ -212,7 +212,7 @@ Both blueprints:
 | Method | Returns | Description |
 |---|---|---|
 | `swap(input: Bucket)` | `(Bucket, Option<Bucket>)` | Trades base for quote or quote for base, depending on the input. Returns the output (net of fee) and any input that could not be traded for lack of liquidity. A trade that would pay out nothing net of the fee returns the whole input instead. |
-| `quote(input_amount: Decimal, input_is_quote: bool)` | `(Decimal, Decimal, Decimal, TradeAllocation, PairState)` | Read-only preview of a swap: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade. If the output net of the fee is zero, the whole input is the remainder and nothing changes. |
+| `quote(input_amount: Decimal, input_is_quote: bool)` | `Quote` | Read-only preview of a swap, which the swap matches exactly: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade, fee included. If the output net of the fee is zero, the whole input is the remainder and nothing changes. |
 | `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any unused input. The only way to add liquidity: the pools accept contributions from the pair alone. |
 | `remove_liquidity(lp: Bucket, is_quote: bool)` | `(Bucket, Bucket)` | Redeems base-pool (`is_quote = false`) or quote-pool LP tokens. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
 | `get_state()` | `PairState` | Current trading state. |
@@ -244,7 +244,10 @@ pass `None`.
 | `last_out_spot` | `Decimal` | Spot price reached by that trade, base in quote |
 
 `TradeAllocation` — the amounts a swap moves: `base_base`, `base_quote` (base pool) and `quote_base`,
-`quote_quote` (quote pool).
+`quote_quote` (quote pool), before the fee.
+
+`Quote` — what `quote` returns: `output` (net of fee), `remainder`, `fee` (deposited into the output
+token's pool), `allocation` and `state` (after the trade, fee included).
 
 ### Events
 
@@ -403,7 +406,7 @@ src/
   stablepair.rs    PlazaStablePair blueprint
   curves.rs        Pure curve mathematics (no ledger access)
   helpers.rs       Code shared by both blueprints: pools, liquidity, allocation, rounding
-  types.rs         PairConfig, PairState, Shortage, TradeAllocation
+  types.rs         PairConfig, PairState, Shortage, TradeAllocation, Quote
   events.rs        Emitted events
   constants.rs     Parameter bounds and the swap royalty
 tests/             Integration tests (scrypto-test)

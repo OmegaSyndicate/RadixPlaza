@@ -236,53 +236,22 @@ mod plazapair {
             // Calculate the amount of output tokens and pair impact variables
             let input_amount = input_bucket.amount();
             let input_is_quote = input_bucket.resource_address() == self.quote_address;
-            let (output_amount, _remainder, fee, allocation, new_state) = self.quote(input_amount, input_is_quote);
-            emit_swap_event(input_amount, output_amount, input_is_quote);
+            let quote = self.quote(input_amount, input_is_quote);
+            emit_swap_event(input_amount, quote.output, input_is_quote);
 
-            // Process the pool allocations
+            // Carry out the quote: pool allocations, the fee and the new state
             let output_address = if input_is_quote { self.base_address } else { self.quote_address };
-            let mut output_bucket = apply_allocation(
+            let output_bucket = apply_quote(
+                &mut self.state,
                 &mut self.base_pool,
                 &mut self.quote_pool,
                 &mut input_bucket,
-                &allocation,
+                &quote,
                 input_is_quote,
                 output_address,
             );
 
-            // Adjust pair state and donate the fee
-            self.state = new_state;
-            if fee > ZERO {
-                self.donate_to_pool(output_bucket.take(fee), !input_is_quote);
-            }
-            assert!(output_bucket.amount() == output_amount, "Something doesn't add up");
-
             (output_bucket, non_empty(input_bucket))
-        }
-
-        /// Processes a token donation and deposits it into the appropriate liquidity pool. The function handles 
-        /// both types of tokens, Quote and Base, with the help of a boolean flag. If the donated token is of the
-        /// type that is currently in shortage, it recalculates the target ratio for the corresponding pool. 
-        /// The token type of the `donation_bucket` must match that of the pool it's being donated to.
-        ///
-        /// # Arguments
-        /// * `donation_bucket: Bucket` - The bucket containing the donated tokens.
-        /// * `donation_is_quote: bool` - Specifies whether the tokens in the donation_bucket are of Quote type. 
-        ///   If it's 'false', the tokens are considered of Base type.
-        ///
-        /// # Panics
-        /// This function will panic if the token type in the `donation_bucket` does not match the token type to 
-        /// which it's intended to be donated (Quote/Base as signaled by the `donation_is_quote` flag).
-        fn donate_to_pool(
-            &mut self,
-            donation_bucket: Bucket,
-            donation_is_quote: bool
-        ) {
-            let (address, mut pool) = match donation_is_quote {
-                true => (self.quote_address, self.quote_pool),
-                false => (self.base_address, self.base_pool),
-            };
-            donate_to_own_pool(&mut self.state, &mut pool, address, donation_bucket, donation_is_quote);
         }
 
         /// Generates a quotation from the AMM for a token swap operation considering the amount of the input tokens 
@@ -296,13 +265,9 @@ mod plazapair {
         /// * `input_is_quote: bool` - Indicates if the input token type is quote, 'false' for base tokens.
         ///
         /// # Returns
-        /// Returns a tuple comprising:
-        /// * `output_amount: Decimal` - The resultant amount of tokens possible to gain from the trade.
-        /// * `remainder: Decimal` - Any unspent portion of the input after the trade. If the trade would pay nothing
-        ///   out net of the fee, this is the whole input, with no fee, allocation or state change.
-        /// * `fee: Decimal` - The fee incurred from the trade.
-        /// * `allocation: TradeAllocation` - Denotes the adjustments in the liquidity pools following the trade.
-        /// * `new_state: PairState` - The updated state of the trading pair after the trade.
+        /// A `Quote`: the output net of the fee, the untraded remainder, the fee, the per-pool allocation and the
+        /// state after the trade, fee included. `swap` does exactly this. If the trade would pay nothing out net of
+        /// the fee, the whole input is the remainder, with no fee, allocation or state change.
         ///
         /// # Panics
         /// The function will panic if:
@@ -311,7 +276,7 @@ mod plazapair {
             &self,
             input_amount: Decimal,
             input_is_quote: bool
-        ) -> (Decimal, Decimal, Decimal, TradeAllocation, PairState) {
+        ) -> Quote {
             assert!(input_amount > ZERO, "Invalid input amount");
             let mut new_state = self.state;
 
@@ -483,8 +448,10 @@ mod plazapair {
             let fee = round_in(self.config.fee * output_amount, fee_divisibility);
             let remainder = input_amount - amount_traded;
             let allocation = TradeAllocation{base_base, base_quote, quote_base, quote_quote};
+            let state = state_after_fee(new_state, &self.base_pool, &self.quote_pool, &allocation, input_is_quote, fee);
 
-            refund_without_output(input_amount, self.state, (output_amount - fee, remainder, fee, allocation, new_state))
+            let quote = Quote { output: output_amount - fee, remainder, fee, allocation, state };
+            refund_without_output(input_amount, self.state, quote)
         }
 
         /// Returns the current state struct describing the pair state to the caller

@@ -98,3 +98,37 @@ fn can_change_fee() -> Result<(), RuntimeError> {
         Ok(())
     })
 }
+/// The state a quote returns is the state the swap leaves behind, fee included: the fee goes to the output token's
+/// pool, and when that token is in shortage it raises the pool's target ratio. Covers outgoing trades, trades toward
+/// equilibrium and trades across it, in both directions.
+#[test]
+fn quoted_state_includes_fee() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaStablePair,
+        base_bucket: Bucket,
+        quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        let trades = [
+            (false, dec!(1000)), (false, dec!(500)), (true, dec!(300)), (true, dec!(3000)),
+            (true, dec!(100)), (false, dec!(50)), (false, dec!(2500)),
+        ];
+        for (input_is_quote, amount) in trades {
+            let quoted = pair.quote(amount, input_is_quote, &mut env)?.state;
+            let input = match input_is_quote {
+                true => quote_bucket.take(amount, &mut env)?,
+                false => base_bucket.take(amount, &mut env)?,
+            };
+            let _ = pair.swap(input, &mut env)?;
+            let s = pair.get_state(&mut env)?;
+            assert!(
+                s.p0 == quoted.p0 && s.shortage == quoted.shortage && s.target_ratio == quoted.target_ratio
+                    && s.last_outgoing == quoted.last_outgoing && s.last_out_spot == quoted.last_out_spot,
+                "{} {}: state after swap (ratio {}, shortage {}) differs from quoted (ratio {}, shortage {})",
+                if input_is_quote { "quote" } else { "base" }, amount,
+                s.target_ratio, s.shortage, quoted.target_ratio, quoted.shortage
+            );
+        }
+        Ok(())
+    })
+}

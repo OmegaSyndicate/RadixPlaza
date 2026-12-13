@@ -238,25 +238,20 @@ mod stablepair {
 
             let input_amount = input_bucket.amount();
             let input_is_quote = input_bucket.resource_address() == self.quote_address;
-            let (output_amount, _remainder, fee, allocation, new_state) = self.quote(input_amount, input_is_quote);
-            emit_swap_event(input_amount, output_amount, input_is_quote);
+            let quote = self.quote(input_amount, input_is_quote);
+            emit_swap_event(input_amount, quote.output, input_is_quote);
 
+            // Carry out the quote: pool allocations, the fee and the new state
             let output_address = if input_is_quote { self.base_address } else { self.quote_address };
-            let mut output_bucket = apply_allocation(
+            let output_bucket = apply_quote(
+                &mut self.state,
                 &mut self.base_pool,
                 &mut self.quote_pool,
                 &mut input_bucket,
-                &allocation,
+                &quote,
                 input_is_quote,
                 output_address,
             );
-
-            // Adjust pair state and donate the fee
-            self.state = new_state;
-            if fee > ZERO {
-                self.donate(output_bucket.take(fee), !input_is_quote);
-            }
-            assert!(output_bucket.amount() == output_amount, "Something doesn't add up");
 
             (output_bucket, non_empty(input_bucket))
         }
@@ -274,12 +269,6 @@ mod stablepair {
         /// * If deposits are paused.
         pub fn donate_to_pool(&mut self, donation_bucket: Bucket, donation_is_quote: bool) {
             assert_deposits_open(&self.paused);
-            self.donate(donation_bucket, donation_is_quote);
-        }
-
-        /// Donates to the pool of the donated token, unconditionally: `donate_to_pool` for donors and `swap` for the
-        /// fee, which keeps swapping possible while deposits are paused.
-        fn donate(&mut self, donation_bucket: Bucket, donation_is_quote: bool) {
             let (address, mut pool) = match donation_is_quote {
                 true => (self.quote_address, self.quote_pool),
                 false => (self.base_address, self.base_pool),
@@ -308,12 +297,9 @@ mod stablepair {
         /// * `input_is_quote` - Whether the input tokens are quote (true) or base (false) tokens.
         ///
         /// # Returns
-        /// * `output_amount: Decimal` - The output, net of the fee.
-        /// * `remainder: Decimal` - The part of the input that can't be traded for lack of liquidity. If the trade would
-        ///   pay nothing out net of the fee, this is the whole input, with no fee, allocation or state change.
-        /// * `fee: Decimal` - The fee, in output tokens.
-        /// * `allocation: TradeAllocation` - The amounts each pool receives and pays out.
-        /// * `new_state: PairState` - The state of the pair after the trade.
+        /// A `Quote`: the output net of the fee, the untraded remainder, the fee, the per-pool allocation and the
+        /// state after the trade, fee included. `swap` does exactly this. If the trade would pay nothing out net of
+        /// the fee, the whole input is the remainder, with no fee, allocation or state change.
         ///
         /// # Panics
         /// If `input_amount` is not positive.
@@ -321,7 +307,7 @@ mod stablepair {
             &self,
             input_amount: Decimal,
             input_is_quote: bool
-        ) -> (Decimal, Decimal, Decimal, TradeAllocation, PairState) {
+        ) -> Quote {
             assert!(input_amount > ZERO, "Invalid input amount");
             let config = &self.config;
             let mut state = self.state;
@@ -426,7 +412,9 @@ mod stablepair {
                 },
             };
 
-            let quote = (output_amount - fee, input_amount - amount_traded, fee, allocation, state);
+            let state = state_after_fee(state, &self.base_pool, &self.quote_pool, &allocation, input_is_quote, fee);
+
+            let quote = Quote { output: output_amount - fee, remainder: input_amount - amount_traded, fee, allocation, state };
             refund_without_output(input_amount, self.state, quote)
         }
 

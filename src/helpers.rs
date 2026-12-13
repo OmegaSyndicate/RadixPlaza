@@ -220,9 +220,65 @@ pub fn apply_allocation(
     output_bucket
 }
 
-/// Deposits the tokens in `donation_bucket` into `pool`, their own pool, to the benefit of its liquidity providers.
-/// If that token is in shortage, the target ratio in `state` is updated so that the donation adds to the target as
-/// well as to the actual reserves.
+/// Carries out `quote` for `input_bucket`: deposits and withdraws the allocated amounts, deposits the fee into the
+/// output token's pool, stores the quoted state and returns the output. The quote already accounts for everything
+/// this does, so the output and the state match it exactly.
+///
+/// # Panics
+/// If the output doesn't match the quote, which would mean `quote` allocated inconsistently.
+pub fn apply_quote(
+    state: &mut PairState,
+    base_pool: &mut Global<TwoResourcePool>,
+    quote_pool: &mut Global<TwoResourcePool>,
+    input_bucket: &mut Bucket,
+    quote: &Quote,
+    input_is_quote: bool,
+    output_address: ResourceAddress,
+) -> Bucket {
+    let mut output_bucket = apply_allocation(base_pool, quote_pool, input_bucket, &quote.allocation, input_is_quote, output_address);
+    let fee_pool = match input_is_quote {
+        true => base_pool,
+        false => quote_pool,
+    };
+    deposit_to_pool(fee_pool, &mut output_bucket, quote.fee);
+    *state = quote.state;
+    assert!(output_bucket.amount() == quote.output, "Something doesn't add up");
+    output_bucket
+}
+
+/// The state after `amount` tokens are donated to their own pool, whose primary reserves are `actual`. If that token is
+/// in shortage, the donation adds to the target as well as to the actual reserves, which raises the target ratio;
+/// otherwise the state doesn't change.
+pub fn state_after_donation(state: PairState, donation_is_quote: bool, actual: Decimal, amount: Decimal) -> PairState {
+    let mut state = state;
+    if amount > ZERO && state.in_shortage(donation_is_quote) {
+        let new_target = state.target_ratio * actual + amount;
+        state.target_ratio = new_target / (actual + amount);
+    }
+    state
+}
+
+/// The state after a trade's `fee` is donated to the output token's pool: `state` is the state after the trade
+/// itself, and `allocation` what the trade pays out of each pool, so the pool's reserves are read as they will be
+/// once the trade is applied.
+pub fn state_after_fee(
+    state: PairState,
+    base_pool: &Global<TwoResourcePool>,
+    quote_pool: &Global<TwoResourcePool>,
+    allocation: &TradeAllocation,
+    input_is_quote: bool,
+    fee: Decimal,
+) -> PairState {
+    let (pool, paid_out) = match input_is_quote {
+        true => (base_pool, allocation.base_base),
+        false => (quote_pool, allocation.quote_quote),
+    };
+    let actual = pool_reserves(pool).0 - paid_out;
+    state_after_donation(state, !input_is_quote, actual, fee)
+}
+
+/// Deposits the tokens in `donation_bucket` into `pool`, their own pool, to the benefit of its liquidity providers,
+/// and updates `state` as `state_after_donation` describes.
 ///
 /// # Panics
 /// If `donation_bucket` doesn't hold `token_address`, the pool's own token.
@@ -234,14 +290,8 @@ pub fn donate_to_own_pool(
     donation_is_quote: bool,
 ) {
     assert!(donation_bucket.resource_address() == token_address, "Wrong token");
-
-    if state.in_shortage(donation_is_quote) {
-        let (actual, _surplus) = pool_reserves(pool);
-        let donation_amount = donation_bucket.amount();
-        let new_target = state.target_ratio * actual + donation_amount;
-        state.target_ratio = new_target / (actual + donation_amount);
-    }
-
+    let actual = pool_reserves(pool).0;
+    *state = state_after_donation(*state, donation_is_quote, actual, donation_bucket.amount());
     pool.protected_deposit(donation_bucket.as_fungible());
 }
 
@@ -250,17 +300,15 @@ pub fn donate_to_own_pool(
 /// `state`, its state before the quote. Without this a dust input whose output rounds to zero (or to the fee) would
 /// be kept by the pools. A quote that traded nothing, for lack of liquidity in the outgoing direction, is returned
 /// unchanged.
-pub fn refund_without_output(
-    input_amount: Decimal,
-    state: PairState,
-    quote: (Decimal, Decimal, Decimal, TradeAllocation, PairState),
-) -> (Decimal, Decimal, Decimal, TradeAllocation, PairState) {
-    let (output, remainder, _fee, _allocation, _new_state) = quote;
-    match output == ZERO && remainder < input_amount {
-        true => {
-            let allocation = TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO };
-            (ZERO, input_amount, ZERO, allocation, state)
-        }
+pub fn refund_without_output(input_amount: Decimal, state: PairState, quote: Quote) -> Quote {
+    match quote.output == ZERO && quote.remainder < input_amount {
+        true => Quote {
+            output: ZERO,
+            remainder: input_amount,
+            fee: ZERO,
+            allocation: TradeAllocation { base_base: ZERO, base_quote: ZERO, quote_base: ZERO, quote_quote: ZERO },
+            state,
+        },
         false => quote,
     }
 }

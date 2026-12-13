@@ -27,7 +27,6 @@ struct Ctx {
     base: Bucket,
     quote: Bucket,
     base_address: ResourceAddress,
-    fee: Decimal,
     now: i64,
 }
 
@@ -62,7 +61,7 @@ impl Ctx {
         let _ = pair.add_liquidity(base.take(dec!(1000), &mut env)?, None, &mut env)?;
         let _ = pair.add_liquidity(quote.take(dec!(1000), &mut env)?, None, &mut env)?;
 
-        Ok(Ctx { env, pair, base, quote, base_address, fee, now })
+        Ok(Ctx { env, pair, base, quote, base_address, now })
     }
 
     fn advance(&mut self, seconds: i64) {
@@ -77,7 +76,7 @@ impl Ctx {
     /// Swaps `amount` of quote (`input_is_quote`) or base tokens. Checks that the swap does exactly what `quote`
     /// previewed, returns the output to the stash and returns the output amount and the untraded remainder.
     fn swap(&mut self, amount: Decimal, input_is_quote: bool) -> Result<(Decimal, Decimal), RuntimeError> {
-        let (q_out, q_rem, _fee, _alloc, q_state) = self.pair.quote(amount, input_is_quote, &mut self.env)?;
+        let Quote { output: q_out, remainder: q_rem, state: q_state, .. } = self.pair.quote(amount, input_is_quote, &mut self.env)?;
         let input = match input_is_quote {
             true => self.quote.take(amount, &mut self.env)?,
             false => self.base.take(amount, &mut self.env)?,
@@ -94,8 +93,7 @@ impl Ctx {
 
         assert!(out == q_out, "swap output {} differs from quote {}", out, q_out);
         assert!(rem == q_rem, "swap remainder {} differs from quote {}", rem, q_rem);
-        // The fee is donated to the output pool after the quoted state is written, which lowers the target ratio
-        // when the output token is in shortage. Without a fee the state must match exactly.
+        // The quoted state is the state after the swap, including the fee donated to the output token's pool
         let s = self.state()?;
         assert!(
             s.p0 == q_state.p0 && s.shortage == q_state.shortage && s.last_outgoing == q_state.last_outgoing
@@ -103,7 +101,7 @@ impl Ctx {
             "State after swap differs from quoted state"
         );
         assert!(
-            s.target_ratio == q_state.target_ratio || (self.fee > ZERO && s.target_ratio <= q_state.target_ratio),
+            s.target_ratio == q_state.target_ratio,
             "Target ratio after swap {} differs from quoted {}", s.target_ratio, q_state.target_ratio
         );
         Ok((out, rem))

@@ -138,7 +138,7 @@ fn add_swap_remove_round_trip() -> Result<(), RuntimeError> {
 
     // Sell quote for base: pushes the pair into base shortage
     let quote_amount = dec!(100);
-    let (expected_out, _, _, _, _) = pair.quote(quote_amount, true, &mut s.env)?;
+    let expected_out = pair.quote(quote_amount, true, &mut s.env)?.output;
     let input = s.quote.take(quote_amount, &mut s.env)?;
     let (output, remainder) = pair.swap(input, &mut s.env)?;
     assert!(remainder.is_none());

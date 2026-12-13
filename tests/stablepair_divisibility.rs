@@ -265,7 +265,7 @@ fn dust_swap_without_net_output_returns_input() -> Result<(), RuntimeError> {
             // exactly one unit on either curve, which the 2% fee (rounded up) takes in full.
             for amount in [dec!("0.00000001"), dec!("0.0000015")] {
                 let before = pair.get_state(&mut env)?;
-                let (output, remainder, fee, allocation, state) = pair.quote(amount, true, &mut env)?;
+                let Quote { output, remainder, fee, allocation, state } = pair.quote(amount, true, &mut env)?;
                 assert!(output == dec!(0) && remainder == amount && fee == dec!(0), "quote of {}: {} out, {} back, {} fee", amount, output, remainder, fee);
                 assert!(
                     allocation.base_base == dec!(0) && allocation.base_quote == dec!(0)
