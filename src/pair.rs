@@ -323,9 +323,22 @@ mod plazapair {
             let t = Clock::current_time_rounded_to_minutes().seconds_since_unix_epoch;
             let factor = filter_factor(self.config.decay_factor, new_state.last_outgoing, t);
 
-            // Caculate the filtered reference price
-            let mut p_ref_ss = match shortfall > ZERO {
-                true => calc_p0_from_curve(shortfall, surplus, new_state.target_ratio, self.config.k_in),
+            // Caculate the filtered reference price. The steady-state estimate `surplus / shortfall` is only as good
+            // as the recorded shortfall, which is derived from `target_ratio` and so truncated to 1e-18 of the
+            // reserves: an outgoing trade below that resolution is forgotten while its input stays in the pool as
+            // surplus. Two guards keep such unmatched surplus from moving the reference price:
+            // * below a shortfall of `MIN_FIT_SHORTFALL` of the reserves the estimate is not refitted, which bounds
+            //   the relative error a single lost atto of ratio can cause to 1e-9;
+            // * the estimate is clamped to the prices the pool actually traded at since it left equilibrium, from
+            //   the stored reference price up to the last outgoing spot price. Honest trades always fit inside it.
+            let last_spot = match pool == &self.base_pool {
+                true => new_state.last_out_spot,
+                false => ONE / new_state.last_out_spot,
+            };
+            let mut p_ref_ss = match shortfall > ZERO && new_state.target_ratio - ONE > MIN_FIT_SHORTFALL {
+                true => calc_p0_from_curve(shortfall, surplus, new_state.target_ratio, self.config.k_in)
+                    .min(last_spot)
+                    .max(old_pref),
                 false => old_pref,
             };
             let mut p_ref = factor * old_pref + (ONE - factor) * p_ref_ss;
