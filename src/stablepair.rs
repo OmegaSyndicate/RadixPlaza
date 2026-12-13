@@ -174,6 +174,10 @@ mod stablepair {
         /// * The LP tokens.
         /// * The part of the input that was not needed, if any.
         ///
+        /// # Panics
+        ///
+        /// * If `input_bucket` holds neither the base nor the quote token.
+        ///
         /// # Events
         ///
         /// * An `AddLiquidityEvent` is emitted.
@@ -183,7 +187,7 @@ mod stablepair {
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
             assert_deposits_open(&self.paused);
-            let is_quote = input_bucket.resource_address() == self.quote_address;
+            let is_quote = token_is_quote(input_bucket.resource_address(), self.base_address, self.quote_address);
             let (mut pool, counter_address) = match is_quote {
                 true => (self.quote_pool, self.base_address),
                 false => (self.base_pool, self.quote_address),
@@ -191,17 +195,22 @@ mod stablepair {
             add_liquidity_to_pool(&mut self.state, &mut pool, input_bucket, co_liquidity_bucket, counter_address, is_quote)
         }
 
-        /// Redeems LP tokens of the base pool (`is_quote` false) or the quote pool (`is_quote` true).
+        /// Redeems LP tokens of the base pool or of the quote pool, whichever `lp_bucket` holds.
         ///
         /// # Returns
         ///
         /// * The pool's own tokens.
         /// * The counter tokens the pool held in their place.
         ///
+        /// # Panics
+        ///
+        /// * If `lp_bucket` holds neither pool's LP tokens.
+        ///
         /// # Events
         ///
         /// * A `RemoveLiquidityEvent` is emitted.
-        pub fn remove_liquidity(&mut self, lp_bucket: Bucket, is_quote: bool) -> (Bucket, Bucket) {
+        pub fn remove_liquidity(&mut self, lp_bucket: Bucket) -> (Bucket, Bucket) {
+            let is_quote = lp_is_quote(lp_bucket.resource_address(), &self.base_pool, &self.quote_pool);
             let pool = match is_quote {
                 true => &mut self.quote_pool,
                 false => &mut self.base_pool,
@@ -218,6 +227,7 @@ mod stablepair {
         ///
         /// # Panics
         /// * If `input_bucket` is empty.
+        /// * If `input_bucket` holds neither the base nor the quote token.
         /// * If the output doesn't match the quote (a rounding inconsistency in `quote`).
         ///
         /// # Events
@@ -228,7 +238,7 @@ mod stablepair {
             assert!(input_bucket.amount() > ZERO, "Empty input bucket");
 
             let input_amount = input_bucket.amount();
-            let input_is_quote = input_bucket.resource_address() == self.quote_address;
+            let input_is_quote = token_is_quote(input_bucket.resource_address(), self.base_address, self.quote_address);
             let quote = self.quote(input_amount, input_is_quote);
             emit_swap_event(input_amount, quote.output, input_is_quote);
 
@@ -252,19 +262,19 @@ mod stablepair {
         /// reserves.
         ///
         /// # Arguments
-        /// * `donation_bucket` - The donated tokens.
-        /// * `donation_is_quote` - Whether these are quote (true) or base (false) tokens.
+        /// * `donation_bucket` - The donated tokens, base or quote.
         ///
         /// # Panics
-        /// * If the tokens in `donation_bucket` don't match `donation_is_quote`.
+        /// * If the tokens in `donation_bucket` are neither the base nor the quote token.
         /// * If deposits are paused.
-        pub fn donate_to_pool(&mut self, donation_bucket: Bucket, donation_is_quote: bool) {
+        pub fn donate_to_pool(&mut self, donation_bucket: Bucket) {
             assert_deposits_open(&self.paused);
-            let (address, mut pool) = match donation_is_quote {
-                true => (self.quote_address, self.quote_pool),
-                false => (self.base_address, self.base_pool),
+            let is_quote = token_is_quote(donation_bucket.resource_address(), self.base_address, self.quote_address);
+            let mut pool = match is_quote {
+                true => self.quote_pool,
+                false => self.base_pool,
             };
-            donate_to_own_pool(&mut self.state, &mut pool, address, donation_bucket, donation_is_quote);
+            donate_to_own_pool(&mut self.state, &mut pool, donation_bucket, is_quote);
         }
 
         /// Previews a swap of `input_amount` quote (`input_is_quote`) or base tokens without executing it: the output

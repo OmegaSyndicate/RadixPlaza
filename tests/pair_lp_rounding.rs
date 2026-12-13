@@ -80,12 +80,11 @@ impl AnyPair {
     fn remove_liquidity(
         &mut self,
         lp: Bucket,
-        is_quote: bool,
         env: &mut DefaultTestEnvironment,
     ) -> Result<(Bucket, Bucket), RuntimeError> {
         match self {
-            AnyPair::Plaza(p) => p.remove_liquidity(lp, is_quote, env),
-            AnyPair::Stable(p) => p.remove_liquidity(lp, is_quote, env),
+            AnyPair::Plaza(p) => p.remove_liquidity(lp, env),
+            AnyPair::Stable(p) => p.remove_liquidity(lp, env),
         }
     }
 
@@ -258,7 +257,7 @@ fn run_attack(s: &mut Setup, pair: &mut AnyPair, is_quote: bool, iterations: usi
     let btc_spent = btc_start - s.btc.amount(&mut s.env)?;
     let xrd_spent = xrd_start - s.xrd.amount(&mut s.env)?;
 
-    let (a, b) = pair.remove_liquidity(lp_total.unwrap(), is_quote, &mut s.env)?;
+    let (a, b) = pair.remove_liquidity(lp_total.unwrap(), &mut s.env)?;
     let (btc_back, xrd_back) = if a.resource_address(&mut s.env)? == btc_address {
         (a.amount(&mut s.env)?, b.amount(&mut s.env)?)
     } else {

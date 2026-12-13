@@ -131,3 +131,27 @@ fn test_correct_base_remainder_during_quote_shortage() -> Result<(), RuntimeErro
     assert!(bucket.amount(&mut env)? == dec!(1), "Unexpected remainder amount");
     Ok(())
 }
+
+#[test]
+fn rejects_a_token_not_in_the_pair() -> Result<(), RuntimeError> {
+    let (mut env, mut pair, _base_bucket, _quote_bucket) = instantiate()?;
+    let foreign = foreign_token(&mut env)?;
+    assert_panics_with(pair.add_liquidity(foreign, None, &mut env), "Token not in pair");
+    Ok(())
+}
+
+/// Asserts that `result` failed with an application panic whose message starts with `message`.
+fn assert_panics_with<T>(result: Result<T, RuntimeError>, message: &str) {
+    match result {
+        Ok(_) => panic!("Should have failed with \"{}\"", message),
+        Err(e) => assert!(
+            matches!(e, RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref pm)) if pm.starts_with(message)),
+            "Actual error: {:?}", e
+        ),
+    }
+}
+
+/// A token that belongs to neither pool of the pair.
+fn foreign_token(env: &mut DefaultTestEnvironment) -> Result<Bucket, RuntimeError> {
+    Ok(ResourceBuilder::new_fungible(OwnerRole::None).divisibility(18).mint_initial_supply(1000, env)?.into())
+}

@@ -214,7 +214,7 @@ Both blueprints:
 | `swap(input: Bucket)` | `(Bucket, Option<Bucket>)` | Trades base for quote or quote for base, depending on the input. Returns the output (net of fee) and any input that could not be traded for lack of liquidity. A trade that would pay out nothing net of the fee returns the whole input instead. |
 | `quote(input_amount: Decimal, input_is_quote: bool)` | `Quote` | Read-only preview of a swap, which the swap matches exactly: output (net of fee), untraded remainder, fee, the per-pool allocation, and the state after the trade, fee included. If the output net of the fee is zero, the whole input is the remainder and nothing changes. |
 | `add_liquidity(input: Bucket, co_liquidity: Option<Bucket>)` | `(Bucket, Option<Bucket>)` | Adds base or quote tokens to their own pool. Returns LP tokens and any unused input. The only way to add liquidity: the pools accept contributions from the pair alone. |
-| `remove_liquidity(lp: Bucket, is_quote: bool)` | `(Bucket, Bucket)` | Redeems base-pool (`is_quote = false`) or quote-pool LP tokens. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
+| `remove_liquidity(lp: Bucket)` | `(Bucket, Bucket)` | Redeems base-pool or quote-pool LP tokens, whichever `lp` holds. Returns the pool's own tokens and the counter tokens it held in their place. Calling `redeem` on the pool directly gives the same result, without the pair's `RemoveLiquidityEvent`. |
 | `get_state()` | `PairState` | Current trading state. |
 | `get_tokens()` | `(ResourceAddress, ResourceAddress)` | Base and quote token addresses. |
 | `get_pools()` | `(Global<TwoResourcePool>, Global<TwoResourcePool>)` | Base and quote pools (their `pool_unit` metadata holds the LP token address). |
@@ -224,7 +224,7 @@ Both blueprints:
 | Method | Access | Description |
 |---|---|---|
 | `get_config()` | public | Returns the `PairConfig`. |
-| `donate_to_pool(donation: Bucket, donation_is_quote: bool)` | public | Gives tokens to the LPs of their own pool. |
+| `donate_to_pool(donation: Bucket)` | public | Gives tokens to the LPs of their own pool. |
 | `update_fee(new_fee: Decimal)` | owner | Changes the trading fee (`0 ≤ fee < 0.1`). |
 
 All other methods are public. **Adding liquidity to a pool in shortage** requires `co_liquidity`: counter
@@ -348,7 +348,7 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
 CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
 CALL_METHOD Address("${account}") "withdraw" Address("${base_lp_token}") Decimal("500");
 TAKE_ALL_FROM_WORKTOP Address("${base_lp_token}") Bucket("lp");
-CALL_METHOD Address("${pair}") "remove_liquidity" Bucket("lp") false;   # false: base pool LP
+CALL_METHOD Address("${pair}") "remove_liquidity" Bucket("lp");
 CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
 ```
 

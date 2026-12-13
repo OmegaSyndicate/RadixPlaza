@@ -266,11 +266,9 @@ pub fn state_after_donation(state: PairState, donation_is_quote: bool, actual: D
 pub fn donate_to_own_pool(
     state: &mut PairState,
     pool: &mut Global<TwoResourcePool>,
-    token_address: ResourceAddress,
     donation_bucket: Bucket,
     donation_is_quote: bool,
 ) {
-    assert!(donation_bucket.resource_address() == token_address, "Wrong token");
     let actual = pool_reserves(pool).0;
     *state = state_after_donation(*state, donation_is_quote, actual, donation_bucket.amount());
     pool.protected_deposit(donation_bucket.as_fungible());
@@ -343,12 +341,7 @@ pub fn withdraw_from_pool(pool: &mut Global<TwoResourcePool>, bucket: &mut Bucke
 /// * `symbol: &str` - Symbol for the LP token.
 /// * `owner_role: &OwnerRole` - The final owner of the pool and its LP token.
 fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &OwnerRole) {
-    let lp_address: GlobalAddress = pool.get_metadata("pool_unit")
-        .expect("Invalid pool_unit metadata")
-        .expect("Missing pool_unit metadata");
-    let lp_manager = ResourceManager::from(
-        ResourceAddress::try_from(lp_address).expect("pool_unit is not a resource")
-    );
+    let lp_manager = ResourceManager::from(pool_unit(pool));
     lp_manager.set_metadata("symbol", symbol.to_owned());
     lp_manager.set_metadata("icon_url", Url::of(LP_ICON_URL));
 
@@ -371,6 +364,43 @@ fn finalize_pool(pool: &Global<TwoResourcePool>, symbol: &str, owner_role: &Owne
 
 /// Reads the reserves of `pool` as `(primary, counter)`: the pool's own token at index 0 and the other token of the
 /// pair, held in place of primary tokens that were traded away, at index 1.
+/// Whether `address` is the quote token (true) or the base token (false) of the pair of `base_address` and
+/// `quote_address`.
+///
+/// # Panics
+/// If it is neither, so that a wrong token is rejected up front rather than by a native pool deeper in the call.
+pub fn token_is_quote(address: ResourceAddress, base_address: ResourceAddress, quote_address: ResourceAddress) -> bool {
+    match address {
+        address if address == quote_address => true,
+        address if address == base_address => false,
+        _ => panic!("Token not in pair"),
+    }
+}
+
+/// Whether `address` is the LP token of `quote_pool` (true) or of `base_pool` (false).
+///
+/// # Panics
+/// If it is neither.
+pub fn lp_is_quote(
+    address: ResourceAddress,
+    base_pool: &Global<TwoResourcePool>,
+    quote_pool: &Global<TwoResourcePool>,
+) -> bool {
+    match address {
+        address if address == pool_unit(quote_pool) => true,
+        address if address == pool_unit(base_pool) => false,
+        _ => panic!("Not an LP token of this pair"),
+    }
+}
+
+/// The address of the LP token of `pool`.
+fn pool_unit(pool: &Global<TwoResourcePool>) -> ResourceAddress {
+    let address: GlobalAddress = pool.get_metadata("pool_unit")
+        .expect("Invalid pool_unit metadata")
+        .expect("Missing pool_unit metadata");
+    ResourceAddress::try_from(address).expect("pool_unit is not a resource")
+}
+
 pub fn pool_reserves(pool: &Global<TwoResourcePool>) -> (Decimal, Decimal) {
     let reserves = pool.get_vault_amounts();
     let primary = *reserves.get_index(0).map(|(_addr, amount)| amount).unwrap();

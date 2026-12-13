@@ -162,6 +162,7 @@ mod plazapair {
         ///
         /// # Panics
         ///
+        /// * If `input_bucket` holds neither the base nor the quote token.
         /// * This function may panic if it cannot find the remainder bucket from the pool's `contribute`
         ///   call when the pool is not in shortage.
         ///
@@ -174,7 +175,7 @@ mod plazapair {
             co_liquidity_bucket: Option<Bucket>,
         ) -> (Bucket, Option<Bucket>) {
             assert_deposits_open(&self.paused);
-            let is_quote = input_bucket.resource_address() == self.quote_address;
+            let is_quote = token_is_quote(input_bucket.resource_address(), self.base_address, self.quote_address);
             let (mut pool, counter_address) = match is_quote {
                 true => (self.quote_pool, self.base_address),
                 false => (self.base_pool, self.quote_address),
@@ -182,24 +183,22 @@ mod plazapair {
             add_liquidity_to_pool(&mut self.state, &mut pool, input_bucket, co_liquidity_bucket, counter_address, is_quote)
         }
 
-        /// The function `remove_liquidity` is designed to process the withdrawal of liquidity from a specified
-        /// pool component. It takes in a Bucket called `lp_bucket` which contains the liquidity pair to be redeemed
-        /// and a boolean `is_quote` to flag whether the LP tokens represent the base or quote pool within the pair.
-        ///
-        /// # Arguments
-        ///
-        /// * `lp_bucket` - A Bucket instance that holds the liquidity pair to be removed from the pool.
-        /// * `is_quote` - A boolean flag indicating the pool type. If true, refers to the quote_pool. If false, refers to the base_pool.
-        ///
-        /// This function retrieves and redeems the liquidity from the relevant pool which results in two buckets 
-        /// (main and other bucket), representing the rest of the liquidity after the redemption. It also emits a 
-        /// RemoveLiquidityEvent with the necessary details.
+        /// Redeems LP tokens of the base pool or of the quote pool, whichever `lp_bucket` holds.
         ///
         /// # Returns
         ///
-        /// * `(Bucket, Bucket)` - A tuple containing two Buckets which represent the remaining main_bucket and other_bucket 
-        ///   after the liquidity redemption process.
-        pub fn remove_liquidity(&mut self, lp_bucket: Bucket, is_quote: bool) -> (Bucket, Bucket) {
+        /// * The pool's own tokens.
+        /// * The counter tokens the pool held in their place.
+        ///
+        /// # Panics
+        ///
+        /// * If `lp_bucket` holds neither pool's LP tokens.
+        ///
+        /// # Events
+        ///
+        /// * A `RemoveLiquidityEvent` is emitted.
+        pub fn remove_liquidity(&mut self, lp_bucket: Bucket) -> (Bucket, Bucket) {
+            let is_quote = lp_is_quote(lp_bucket.resource_address(), &self.base_pool, &self.quote_pool);
             let pool = match is_quote {
                 true => &mut self.quote_pool,
                 false => &mut self.base_pool,
@@ -226,6 +225,7 @@ mod plazapair {
         /// # Panics
         /// The function will raise a panic if:
         ///  * The 'input_bucket' is found empty.
+        ///  * The 'input_bucket' holds neither the base nor the quote token.
         ///  * The calculated output token amount is not equal to the actual token amount in the 'output_bucket'.
         pub fn swap(&mut self, mut input_bucket: Bucket) -> (Bucket, Option<Bucket>) {
             assert_swaps_open(&self.paused);
@@ -235,7 +235,7 @@ mod plazapair {
 
             // Calculate the amount of output tokens and pair impact variables
             let input_amount = input_bucket.amount();
-            let input_is_quote = input_bucket.resource_address() == self.quote_address;
+            let input_is_quote = token_is_quote(input_bucket.resource_address(), self.base_address, self.quote_address);
             let quote = self.quote(input_amount, input_is_quote);
             emit_swap_event(input_amount, quote.output, input_is_quote);
 

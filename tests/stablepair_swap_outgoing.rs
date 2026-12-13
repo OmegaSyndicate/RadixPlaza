@@ -150,3 +150,33 @@ fn dust_swaps_after_outgoing_trades_succeed() -> Result<(), RuntimeError> {
         Ok(())
     })
 }
+
+#[test]
+fn rejects_a_token_not_in_the_pair() -> Result<(), RuntimeError> {
+    publish_and_setup(|
+        mut env: DefaultTestEnvironment,
+        pair: &mut PlazaStablePair,
+        _base_bucket: Bucket,
+        _quote_bucket: Bucket,
+    | -> Result<(), RuntimeError> {
+        let foreign = foreign_token(&mut env)?;
+        assert_panics_with(pair.swap(foreign, &mut env), "Token not in pair");
+        Ok(())
+    })
+}
+
+/// Asserts that `result` failed with an application panic whose message starts with `message`.
+fn assert_panics_with<T>(result: Result<T, RuntimeError>, message: &str) {
+    match result {
+        Ok(_) => panic!("Should have failed with \"{}\"", message),
+        Err(e) => assert!(
+            matches!(e, RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref pm)) if pm.starts_with(message)),
+            "Actual error: {:?}", e
+        ),
+    }
+}
+
+/// A token that belongs to neither pool of the pair.
+fn foreign_token(env: &mut DefaultTestEnvironment) -> Result<Bucket, RuntimeError> {
+    Ok(ResourceBuilder::new_fungible(OwnerRole::None).divisibility(18).mint_initial_supply(1000, env)?.into())
+}

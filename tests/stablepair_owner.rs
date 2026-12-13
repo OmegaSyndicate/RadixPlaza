@@ -148,7 +148,7 @@ fn add_swap_remove_round_trip() -> Result<(), RuntimeError> {
     assert!(state(&mut s, pair).1.shortage == Shortage::BaseShortage);
 
     // Redeem base LP: gets base plus quote surplus
-    let (main, other) = pair.remove_liquidity(base_lp, false, &mut s.env)?;
+    let (main, other) = pair.remove_liquidity(base_lp, &mut s.env)?;
     assert_eq!(main.resource_address(&mut s.env)?, s.base.resource_address(&mut s.env)?);
     assert_eq!(other.resource_address(&mut s.env)?, s.quote.resource_address(&mut s.env)?);
     assert!(other.amount(&mut s.env)? > dec!(99));
@@ -168,7 +168,7 @@ fn public_donation_lowers_target_ratio_in_shortage() -> Result<(), RuntimeError>
     assert!(before.shortage == Shortage::BaseShortage && before.target_ratio > dec!(1));
 
     let donation = s.base.take(dec!(10), &mut s.env)?;
-    pair.donate_to_pool(donation, false, &mut s.env)?;
+    pair.donate_to_pool(donation, &mut s.env)?;
     let after = state(&mut s, pair).1;
     assert!(after.target_ratio < before.target_ratio && after.target_ratio >= dec!(1));
     Ok(())
@@ -177,11 +177,17 @@ fn public_donation_lowers_target_ratio_in_shortage() -> Result<(), RuntimeError>
 // Note: the env is not usable after a call returns an error, so every expected failure ends its test.
 
 #[test]
-fn donation_of_wrong_token_is_rejected() -> Result<(), RuntimeError> {
+fn donation_of_a_token_not_in_the_pair_is_rejected() -> Result<(), RuntimeError> {
     let mut s = publish_and_setup()?;
     let mut pair = instantiate(&mut s)?;
-    let wrong = s.quote.take(dec!(1), &mut s.env)?;
-    assert!(pair.donate_to_pool(wrong, false, &mut s.env).is_err());
+    let foreign: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
+        .divisibility(18)
+        .mint_initial_supply(1, &mut s.env)?.into();
+    let result = pair.donate_to_pool(foreign, &mut s.env);
+    assert!(
+        matches!(result, Err(RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref m))) if m.starts_with("Token not in pair")),
+        "Actual result: {:?}", result
+    );
     Ok(())
 }
 

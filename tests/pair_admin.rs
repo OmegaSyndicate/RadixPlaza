@@ -112,16 +112,13 @@ impl Setup {
     /// Withdraws `amount` of `token` from the account and passes it to `method` of `pair` with the extra arguments
     /// that `method` takes after the bucket.
     fn call_with_tokens(&mut self, pair: Pair, method: &str, token: ResourceAddress, amount: Decimal) -> TransactionReceipt {
-        let is_quote = token == self.quote;
         let manifest = ManifestBuilder::new()
             .lock_fee_from_faucet()
             .withdraw_from_account(self.account, token, amount)
             .take_all_from_worktop(token, "tokens")
             .with_bucket("tokens", |builder, bucket| match method {
                 "add_liquidity" => builder.call_method(pair.address, method, manifest_args!(bucket, None::<ManifestBucket>)),
-                "swap" => builder.call_method(pair.address, method, manifest_args!(bucket)),
-                "donate_to_pool" => builder.call_method(pair.address, method, manifest_args!(bucket, is_quote)),
-                "remove_liquidity" => builder.call_method(pair.address, method, manifest_args!(bucket, is_quote)),
+                "swap" | "donate_to_pool" | "remove_liquidity" => builder.call_method(pair.address, method, manifest_args!(bucket)),
                 _ => panic!("Unexpected method {}", method),
             })
             .try_deposit_entire_worktop_or_abort(self.account, None)
@@ -150,7 +147,7 @@ impl Setup {
             .withdraw_from_account(self.account, lp, amount)
             .take_all_from_worktop(lp, "lp")
             .with_bucket("lp", |builder, bucket| {
-                builder.call_method(pair.address, "remove_liquidity", manifest_args!(bucket, false))
+                builder.call_method(pair.address, "remove_liquidity", manifest_args!(bucket))
             })
             .try_deposit_entire_worktop_or_abort(self.account, None)
             .build();
