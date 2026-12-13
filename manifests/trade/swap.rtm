@@ -1,0 +1,35 @@
+# Swaps ${amount} of ${input_token} for ${output_token} on ${pair}, and aborts unless at least ${min_output}
+# comes out.
+#
+# Preview the trade with read/quote.rtm (or by previewing this transaction) and set ${min_output} a little
+# below the quoted output: prices move between minutes, through other trades and the decaying price filter.
+# If the pool on the output side runs out of liquidity, the part of the input that could not be traded is
+# returned and deposited back. The swap carries a package royalty of USD 0.05, paid in XRD with the fee.
+#
+# Placeholders: ${account}, ${pair}, ${input_token}, ${amount}, ${output_token}, ${min_output}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${input_token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${input_token}")
+    Bucket("input")
+;
+CALL_METHOD
+    Address("${pair}")
+    "swap"
+    Bucket("input")
+;
+ASSERT_WORKTOP_CONTAINS
+    Address("${output_token}")
+    Decimal("${min_output}")
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

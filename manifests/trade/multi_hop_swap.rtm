@@ -1,0 +1,44 @@
+# Swaps ${amount} of ${input_token} for ${output_token} through two pairs: ${pair_1} trades it for
+# ${intermediate_token}, and ${pair_2} trades all of that for ${output_token}. Aborts unless at least
+# ${min_output} comes out.
+#
+# There is no router: routes are composed in the manifest, and a longer route repeats the middle step.
+# Each hop is a separate swap, with its own fee and royalty. A remainder from either hop is deposited back.
+#
+# Placeholders: ${account}, ${input_token}, ${amount}, ${pair_1}, ${intermediate_token}, ${pair_2},
+#   ${output_token}, ${min_output}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${input_token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${input_token}")
+    Bucket("input")
+;
+CALL_METHOD
+    Address("${pair_1}")
+    "swap"
+    Bucket("input")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${intermediate_token}")
+    Bucket("intermediate")
+;
+CALL_METHOD
+    Address("${pair_2}")
+    "swap"
+    Bucket("intermediate")
+;
+ASSERT_WORKTOP_CONTAINS
+    Address("${output_token}")
+    Decimal("${min_output}")
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

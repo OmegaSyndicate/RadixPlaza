@@ -150,8 +150,9 @@ differences:
 | `PlazaStablePair` | [`src/stablepair.rs`](src/stablepair.rs) | Two tokens pegged 1:1, e.g. two USD stablecoins |
 
 There is no router or registry component: each pair is instantiated and called directly, and multi-hop
-routes are composed in the transaction manifest (see [Multi-hop swap](#multi-hop-swap)). A new pair holds
-no liquidity until LPs add it.
+routes are composed in the transaction manifest (see
+[`manifests/trade/multi_hop_swap.rtm`](manifests/trade/multi_hop_swap.rtm)). A new pair holds no
+liquidity until LPs add it.
 
 ## Configuration
 
@@ -249,8 +250,9 @@ Both blueprints have the same two roles:
   manages the component metadata (`name`, `description`, `tags`, `info_url` and `icon_url` are set at
   instantiation and updatable; add `dapp_definition` per network).
 - **Guardian**: can pause, and nothing else. Meant for a hot key that can react quickly without holding the
-  owner badge. It starts as `deny_all`: the owner assigns it with `SET_ROLE` (see
-  [Assign the guardian](#assign-the-guardian)) and can change or revoke it the same way.
+  owner badge. It starts as `deny_all`: the owner assigns it with `SET_ROLE`
+  ([`manifests/admin/set_guardian.rtm`](manifests/admin/set_guardian.rtm)) and can change or revoke it the
+  same way.
 
 Swaps and deposits are paused independently. A paused `swap`, `add_liquidity` or `donate_to_pool` fails
 with "Swaps are paused" or "Deposits are paused". Pausing and unpausing are idempotent, and each emits a
@@ -300,104 +302,28 @@ methods are free. Royalties accrue to the package and are claimed by its owner w
 
 ## Transaction manifests
 
-The examples use `${…}` placeholders. Replace them with addresses for the network you target
-(`_rdx` on mainnet, `_tdx_2_` on Stokenet).
+[`manifests/`](manifests) holds a template for every operation, each documented in its header comment:
 
-### Instantiate a pair
+- **`deploy/`**: owner and guardian badges, and instantiating either kind of pair.
+- **`liquidity/`**: adding liquidity, single-sided or with co-liquidity for a pool in shortage, removing
+  it, and donating to a stable pair.
+- **`trade/`**: a swap with a minimum output, and a multi-hop swap through two pairs.
+- **`read/`**: previews of a quote and of everything about a pair.
+- **`admin/`**: the fee, the guardian, pausing, metadata and the dApp definition, royalties and handing
+  over ownership.
 
-```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("50");
-CALL_FUNCTION
-    Address("${package}")
-    "PlazaPair"
-    "instantiate_pair"
-    Enum<OwnerRole::Updatable>(
-        Enum<AccessRule::Protected>(
-            Enum<CompositeRequirement::BasicRequirement>(
-                Enum<BasicRequirement::Require>(
-                    Enum<ResourceOrNonFungible::Resource>(Address("${owner_badge}"))
-                )
-            )
-        )
-    )
-    Address("${base_token}")
-    Address("${quote_token}")
-    Tuple(
-        Decimal("1"),        # k_in
-        Decimal("2"),        # k_out
-        Decimal("0.003"),    # fee
-        Decimal("0.9995")    # decay_factor
-    )
-    Decimal("0.05")          # initial price: quote tokens per base token
-;
-```
+Placeholders are written `${…}`; [`manifests/README.md`](manifests/README.md) lists them and explains how
+to submit a template. [`tests/manifests.rs`](tests/manifests.rs) runs every template against the package,
+so they always match the current blueprints.
 
-For a `PlazaStablePair`, use blueprint `"PlazaStablePair"` and leave out the initial price. The owner
-badge doesn't have to be presented to instantiate.
-
-### Add liquidity
+A swap, for example, guards its output with an assertion, which aborts the transaction if prices moved:
 
 ```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
-CALL_METHOD Address("${account}") "withdraw" Address("${base_token}") Decimal("100000");
-TAKE_ALL_FROM_WORKTOP Address("${base_token}") Bucket("base");
-CALL_METHOD Address("${pair}") "add_liquidity" Bucket("base") None;
-CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
-```
-
-If the base pool is in shortage, also withdraw quote tokens and pass `Some(Bucket("quote"))` as the second
-argument; whatever isn't needed comes back.
-
-### Swap with slippage protection
-
-```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
-CALL_METHOD Address("${account}") "withdraw" Address("${quote_token}") Decimal("100");
-TAKE_ALL_FROM_WORKTOP Address("${quote_token}") Bucket("input");
+CALL_METHOD Address("${account}") "withdraw" Address("${input_token}") Decimal("${amount}");
+TAKE_ALL_FROM_WORKTOP Address("${input_token}") Bucket("input");
 CALL_METHOD Address("${pair}") "swap" Bucket("input");
-ASSERT_WORKTOP_CONTAINS Address("${base_token}") Decimal("1900");   # minimum acceptable output
+ASSERT_WORKTOP_CONTAINS Address("${output_token}") Decimal("${min_output}");
 CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
-```
-
-Against the example pair above with 100,000 base tokens of liquidity, this swap returns about 1,918.7
-base tokens; the assertion aborts the transaction if the output falls below 1,900. The final deposit also
-returns any untraded remainder.
-
-### Multi-hop swap
-
-```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
-CALL_METHOD Address("${account}") "withdraw" Address("${token_a}") Decimal("100");
-TAKE_ALL_FROM_WORKTOP Address("${token_a}") Bucket("a");
-CALL_METHOD Address("${pair_a_b}") "swap" Bucket("a");
-TAKE_ALL_FROM_WORKTOP Address("${token_b}") Bucket("b");
-CALL_METHOD Address("${pair_b_c}") "swap" Bucket("b");
-ASSERT_WORKTOP_CONTAINS Address("${token_c}") Decimal("${min_out}");
-CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
-```
-
-### Remove liquidity
-
-```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
-CALL_METHOD Address("${account}") "withdraw" Address("${base_lp_token}") Decimal("500");
-TAKE_ALL_FROM_WORKTOP Address("${base_lp_token}") Bucket("lp");
-CALL_METHOD Address("${pair}") "remove_liquidity" Bucket("lp");
-CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIRE_WORKTOP") None;
-```
-
-### Assign the guardian
-
-The owner sets the guardian role to require a badge (here a fungible one):
-
-```rtm
-CALL_METHOD Address("${account}") "lock_fee" Decimal("10");
-CALL_METHOD Address("${account}") "create_proof_of_amount" Address("${owner_badge}") Decimal("1");
-SET_ROLE
-    Address("${pair}")
-    Enum<0u8>()                 # the main module
-    "guardian"
-    Enum<2u8>(Enum<0u8>(Enum<0u8>(Enum<1u8>(Address("${guardian_badge}")))));   # require(guardian_badge)
 ```
 
 ## Integration notes
@@ -465,7 +391,7 @@ src/
   events.rs        Emitted events
   constants.rs     Parameter bounds and the swap royalty
 tests/             Integration tests (scrypto-test)
-manifests/         Example and operational transaction manifests
+manifests/         Transaction manifest templates for every operation (tested by tests/manifests.rs)
 whitepaper/        White paper (LaTeX + PDF) and the parameter-fitting scripts
 docs/              Mathematical verification report
 ```
@@ -489,8 +415,6 @@ docs/              Mathematical verification report
   less), the spread of a tiny round trip can fall below the truncation error of the curve math, so an
   immediate round trip occasionally returns ~10⁻¹⁵ more than it put in (growing roughly with liquidity).
   Any non-zero fee or tokens with fewer decimals remove this, and it is far below the swap royalty.
-- **Manifests.** The files in [`manifests/`](manifests) contain hardcoded addresses from earlier
-  deployments and mix mainnet and Stokenet. Check every address before reusing one.
 
 ## License
 

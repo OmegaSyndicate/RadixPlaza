@@ -1,0 +1,22 @@
+# Makes the dApp definition account ${dapp_definition} claim a pair, its pools and their LP tokens, which
+# completes the two-way link started by admin/set_dapp_definition.rtm. Signed by the dApp definition
+# account itself, not by a badge.
+#
+# claimed_entities is replaced as a whole: list every entity the dApp claims, existing ones included, not
+# just the new pair. Extend the array for more pairs.
+#
+# Placeholders: ${dapp_definition}, ${pair}, ${base_pool}, ${quote_pool}, ${base_lp_token}, ${quote_lp_token}
+
+SET_METADATA
+    Address("${dapp_definition}")
+    "claimed_entities"
+    Enum<Metadata::AddressArray>(
+        Array<Address>(
+            Address("${pair}"),
+            Address("${base_pool}"),
+            Address("${quote_pool}"),
+            Address("${base_lp_token}"),
+            Address("${quote_lp_token}")
+        )
+    )
+;

@@ -1,0 +1,38 @@
+# Instantiates a PlazaStablePair: a trading pair for two tokens pegged one to one, whose reference price
+# stays at the peg.
+#
+# The pair, both its pools and both LP tokens are owned by ${owner_badge}. The owner role must be
+# Updatable when instantiating from a manifest: Fixed would have to be locked inside the blueprint, where
+# the manifest's proofs are not visible. The badge does not have to be presented.
+#
+# Both tokens need a divisibility of at least 6. The new pair has no liquidity: seed it with
+# liquidity/add_liquidity.rtm, once for each token. Its address is in the receipt (new entities), and it
+# emits a PairCreatedEvent.
+#
+# Placeholders: ${package}, ${owner_badge}, ${base_token}, ${quote_token}, ${k_in}, ${k_out}, ${fee},
+#   ${decay_factor}
+#   k_in >= 0.0001, k_out > k_in, 0 <= fee < 0.1, 0 <= decay_factor < 1. A typical stable pair uses
+#   k_in 0.001, k_out 0.002.
+
+CALL_FUNCTION
+    Address("${package}")
+    "PlazaStablePair"
+    "instantiate_pair"
+    Enum<OwnerRole::Updatable>(
+        Enum<AccessRule::Protected>(
+            Enum<CompositeRequirement::BasicRequirement>(
+                Enum<BasicRequirement::Require>(
+                    Enum<ResourceOrNonFungible::Resource>(Address("${owner_badge}"))
+                )
+            )
+        )
+    )
+    Address("${base_token}")
+    Address("${quote_token}")
+    Tuple(
+        Decimal("${k_in}"),
+        Decimal("${k_out}"),
+        Decimal("${fee}"),
+        Decimal("${decay_factor}")
+    )
+;

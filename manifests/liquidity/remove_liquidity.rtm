@@ -1,0 +1,29 @@
+# Redeems ${amount} of ${lp_token}, the LP token of either pool of ${pair}.
+#
+# Returns that pool's own token and, if it is in shortage, its share of the other token held in its place.
+# Never paused: LPs can always withdraw. The pool addresses and their LP tokens are listed by get_pools
+# (the LP token is each pool's pool_unit metadata).
+#
+# Placeholders: ${account}, ${pair}, ${lp_token}, ${amount}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${lp_token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${lp_token}")
+    Bucket("lp")
+;
+CALL_METHOD
+    Address("${pair}")
+    "remove_liquidity"
+    Bucket("lp")
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

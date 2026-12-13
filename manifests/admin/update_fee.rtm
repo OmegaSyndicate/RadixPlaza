@@ -1,0 +1,17 @@
+# Changes the trading fee of ${pair} to ${new_fee}, a fraction of each swap's output (0.003 is 0.3%). Owner
+# only. The fee must be at least 0 and below 0.1. Emits a FeeUpdatedEvent with the old and new fee.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair},
+#   ${new_fee}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+CALL_METHOD
+    Address("${pair}")
+    "update_fee"
+    Decimal("${new_fee}")
+;

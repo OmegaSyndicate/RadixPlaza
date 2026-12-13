@@ -1,0 +1,25 @@
+# Makes holders of ${guardian_badge} the guardian of ${pair}: they can pause swaps and deposits, and nothing
+# else. Owner only. A new pair has no guardian (deny_all); running this again replaces the guardian and
+# admin/revoke_guardian.rtm removes it.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair},
+#   ${guardian_badge}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+SET_ROLE
+    Address("${pair}")
+    Enum<ModuleId::Main>()
+    "guardian"
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${guardian_badge}"))
+            )
+        )
+    )
+;

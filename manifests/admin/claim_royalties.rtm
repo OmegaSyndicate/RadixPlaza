@@ -1,0 +1,22 @@
+# Claims the swap royalties (USD 0.05 per swap, paid in XRD) collected by the DefiPlaza package ${package}
+# and deposits them into ${account}. Requires the package owner badge, chosen when the package was published
+# (it may be the same badge as the pairs' owner).
+#
+# Placeholders: ${account} (holding the package owner badge), ${package_owner_badge},
+#   ${package_owner_badge_id} (e.g. #1#), ${package}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${package_owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${package_owner_badge_id}"))
+;
+CLAIM_PACKAGE_ROYALTIES
+    Address("${package}")
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

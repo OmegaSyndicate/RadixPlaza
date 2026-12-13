@@ -1,0 +1,21 @@
+# Emergency stop for one or more pairs: pauses both swaps and deposits on ${pair}. Add the two calls once
+# per pair to stop several at once. Allowed to the guardian and the owner (the owner presents the owner
+# badge instead, as in admin/update_fee.rtm). LPs can still withdraw, and only the owner can resume
+# (admin/unpause_swaps.rtm, admin/unpause_deposits.rtm).
+#
+# Placeholders: ${account} (holding the badge), ${guardian_badge}, ${pair}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_amount"
+    Address("${guardian_badge}")
+    Decimal("1")
+;
+CALL_METHOD
+    Address("${pair}")
+    "pause_swaps"
+;
+CALL_METHOD
+    Address("${pair}")
+    "pause_deposits"
+;

@@ -1,0 +1,35 @@
+# Creates guardian badges: ${guardian_supply} fungible tokens without decimals, deposited into ${account}.
+#
+# After instantiating a pair, the owner makes their holder the pair's guardian (admin/set_guardian.rtm).
+# A guardian can pause swaps and deposits and nothing else, so its badge can live in a hot account or a
+# monitoring bot. Mint several to give one to each operator.
+#
+# Placeholders: ${account}, ${badge_name}, ${guardian_supply}
+
+CREATE_FUNGIBLE_RESOURCE_WITH_INITIAL_SUPPLY
+    Enum<OwnerRole::None>()
+    true                                                    # track total supply
+    0u8                                                     # divisibility: whole badges only
+    Decimal("${guardian_supply}")
+    Tuple(
+        None,                                               # mint: nobody, ever
+        None,                                               # burn: nobody
+        None,                                               # freeze: nobody
+        None,                                               # recall: nobody
+        None,                                               # withdraw: anyone holding it
+        None                                                # deposit: anyone
+    )
+    Tuple(
+        Map<String, Tuple>(
+            "name" => Tuple(Some(Enum<Metadata::String>("${badge_name}")), true)
+        ),
+        Map<String, Enum>()
+    )
+    None
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

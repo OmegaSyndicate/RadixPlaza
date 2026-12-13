@@ -1,0 +1,17 @@
+# Removes the guardian of ${pair}: afterwards only the owner can pause. Owner only. Use it when a guardian
+# badge may be compromised, then assign a new one with admin/set_guardian.rtm.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+SET_ROLE
+    Address("${pair}")
+    Enum<ModuleId::Main>()
+    "guardian"
+    Enum<AccessRule::DenyAll>()
+;

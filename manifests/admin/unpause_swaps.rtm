@@ -1,0 +1,15 @@
+# Resumes swaps on ${pair}. Owner only. Unpausing a pair that isn't paused is harmless. Emits a
+# PauseUpdatedEvent with the resulting pause state.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+CALL_METHOD
+    Address("${pair}")
+    "unpause_swaps"
+;

@@ -1,0 +1,38 @@
+# Creates an owner badge: a single non-fungible token, #1#, deposited into ${account}.
+#
+# Pass its resource address as ${owner_badge} when instantiating pairs. The same badge can own the
+# package (choose it as the owner when publishing) to claim royalties. Keep it in a cold account.
+#
+# Placeholders: ${account}, ${badge_name}
+
+CREATE_NON_FUNGIBLE_RESOURCE_WITH_INITIAL_SUPPLY
+    Enum<OwnerRole::None>()
+    Enum<NonFungibleIdType::Integer>()
+    true                                                    # track total supply
+    Enum<0u8>(Enum<0u8>(Tuple(Array<Enum>(), Array<Tuple>(), Array<Enum>())), Enum<0u8>(66u8), Array<String>())   # empty data schema
+    Map<NonFungibleLocalId, Tuple>(
+        NonFungibleLocalId("#1#") => Tuple(Tuple())
+    )
+    Tuple(
+        None,                                               # mint: nobody, ever
+        None,                                               # burn: nobody
+        None,                                               # freeze: nobody
+        None,                                               # recall: nobody
+        None,                                               # withdraw: anyone holding it
+        None,                                               # deposit: anyone
+        None                                                # data update: nobody
+    )
+    Tuple(
+        Map<String, Tuple>(
+            "name" => Tuple(Some(Enum<Metadata::String>("${badge_name}")), true)
+        ),
+        Map<String, Enum>()
+    )
+    None
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

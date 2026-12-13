@@ -1,0 +1,31 @@
+# Reads everything about ${pair}. Meant to be previewed, not submitted: it moves nothing.
+#
+# The receipt's outputs, in order:
+#   get_tokens       base and quote token addresses
+#   get_pools        base and quote pool addresses (each pool's pool_unit metadata is its LP token)
+#   get_config       k_in, k_out, fee, decay_factor
+#   get_state        p0, shortage, target_ratio, last_outgoing, last_out_spot
+#   get_pause_state  whether swaps and deposits are paused
+#
+# Placeholders: ${pair}
+
+CALL_METHOD
+    Address("${pair}")
+    "get_tokens"
+;
+CALL_METHOD
+    Address("${pair}")
+    "get_pools"
+;
+CALL_METHOD
+    Address("${pair}")
+    "get_config"
+;
+CALL_METHOD
+    Address("${pair}")
+    "get_state"
+;
+CALL_METHOD
+    Address("${pair}")
+    "get_pause_state"
+;

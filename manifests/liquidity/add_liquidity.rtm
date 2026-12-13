@@ -1,0 +1,32 @@
+# Adds ${amount} of ${token} (the pair's base or quote token) to that token's own pool, in return for the
+# pool's LP tokens.
+#
+# Use this when ${token} is not in shortage, or its pool is empty: liquidity is then single-sided. If the
+# token is in shortage (get_state: shortage is BaseShortage for the base token, QuoteShortage for the quote
+# token), its pool also holds the other token and the deposit fails without co-liquidity: use
+# add_liquidity_in_shortage.rtm instead. Fails while deposits are paused.
+#
+# Placeholders: ${account}, ${pair}, ${token}, ${amount}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${token}")
+    Bucket("liquidity")
+;
+CALL_METHOD
+    Address("${pair}")
+    "add_liquidity"
+    Bucket("liquidity")
+    None
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

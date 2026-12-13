@@ -9,6 +9,7 @@ scrypto = "1.4.0"
 
 [dev-dependencies]
 scrypto-test = "1.4.0"
+radix-transactions = "1.4.0"   # compiles the manifest templates in tests/manifests.rs
 
 [profile.release]
 opt-level = 'z'        # Optimize for size.

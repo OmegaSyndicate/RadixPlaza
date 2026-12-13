@@ -1,0 +1,66 @@
+# Hands ownership of ${pair}, its two pools and their LP tokens from ${owner_badge} to ${new_owner_badge}.
+# Owner only, and only for a pair instantiated with an Updatable owner role (as the deploy/ templates do).
+#
+# All five must move together: the pools and LP tokens have their own owner role, set to the same badge at
+# instantiation. Check the new badge is in safe hands first: afterwards the old badge can do nothing. Look
+# up the pools and LP tokens with read/pair_info.rtm.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair},
+#   ${base_pool}, ${quote_pool}, ${base_lp_token}, ${quote_lp_token}, ${new_owner_badge}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+SET_OWNER_ROLE
+    Address("${pair}")
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${new_owner_badge}"))
+            )
+        )
+    )
+;
+SET_OWNER_ROLE
+    Address("${base_pool}")
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${new_owner_badge}"))
+            )
+        )
+    )
+;
+SET_OWNER_ROLE
+    Address("${quote_pool}")
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${new_owner_badge}"))
+            )
+        )
+    )
+;
+SET_OWNER_ROLE
+    Address("${base_lp_token}")
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${new_owner_badge}"))
+            )
+        )
+    )
+;
+SET_OWNER_ROLE
+    Address("${quote_lp_token}")
+    Enum<AccessRule::Protected>(
+        Enum<CompositeRequirement::BasicRequirement>(
+            Enum<BasicRequirement::Require>(
+                Enum<ResourceOrNonFungible::Resource>(Address("${new_owner_badge}"))
+            )
+        )
+    )
+;

@@ -1,0 +1,15 @@
+# Previews a swap of ${amount} input tokens on ${pair}: base tokens if ${input_is_quote} is false, quote
+# tokens if it is true. Meant to be previewed, not submitted: it moves nothing.
+#
+# The receipt's output is a Quote: the output net of the fee, the untraded remainder, the fee, the
+# allocation over both pools and the pair's state after the trade. A swap in the same minute does exactly
+# this. A paused pair still answers, so check read/pair_info.rtm (get_pause_state) before routing.
+#
+# Placeholders: ${pair}, ${amount}, ${input_is_quote} (true or false)
+
+CALL_METHOD
+    Address("${pair}")
+    "quote"
+    Decimal("${amount}")
+    ${input_is_quote}
+;

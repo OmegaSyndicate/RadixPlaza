@@ -1,0 +1,43 @@
+# Adds ${amount} of ${token} to its own pool while that token is in shortage, together with up to
+# ${co_amount} of the pair's other token, ${counter_token}, as co-liquidity.
+#
+# A pool in shortage holds both tokens, so liquidity must be added in the pool's current ratio of the two
+# (get_pools, then the pool's vault amounts). Whichever side is in excess comes back as change, so offering
+# a little more co-liquidity than the ratio needs is safe. If the shortage has cleared by the time the
+# transaction runs, the whole ${amount} is added single-sided and the co-liquidity is returned.
+# Fails while deposits are paused.
+#
+# Placeholders: ${account}, ${pair}, ${token}, ${amount}, ${counter_token}, ${co_amount}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${token}")
+    Bucket("liquidity")
+;
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${counter_token}")
+    Decimal("${co_amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${counter_token}")
+    Bucket("co_liquidity")
+;
+CALL_METHOD
+    Address("${pair}")
+    "add_liquidity"
+    Bucket("liquidity")
+    Some(Bucket("co_liquidity"))
+;
+CALL_METHOD
+    Address("${account}")
+    "try_deposit_batch_or_abort"
+    Expression("ENTIRE_WORKTOP")
+    None
+;

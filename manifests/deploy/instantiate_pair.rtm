@@ -1,0 +1,38 @@
+# Instantiates a PlazaPair: a trading pair for any two tokens, whose reference price follows the market.
+#
+# The pair, both its pools and both LP tokens are owned by ${owner_badge}. The owner role must be
+# Updatable when instantiating from a manifest: Fixed would have to be locked inside the blueprint, where
+# the manifest's proofs are not visible. The badge does not have to be presented.
+#
+# Both tokens need a divisibility of at least 6. The new pair has no liquidity: seed it with
+# liquidity/add_liquidity.rtm, once for each token. Its address is in the receipt (new entities).
+#
+# Placeholders: ${package}, ${owner_badge}, ${base_token}, ${quote_token}, ${k_in}, ${k_out}, ${fee},
+#   ${decay_factor}, ${initial_price}
+#   k_in >= 0.001, k_out > k_in, 0 <= fee < 0.1, 0 <= decay_factor < 1. DefiPlaza's default volatile pair
+#   uses k_in 1, k_out 2, fee 0.003, decay_factor 0.9995. initial_price is the price of one base token in
+#   quote tokens.
+
+CALL_FUNCTION
+    Address("${package}")
+    "PlazaPair"
+    "instantiate_pair"
+    Enum<OwnerRole::Updatable>(
+        Enum<AccessRule::Protected>(
+            Enum<CompositeRequirement::BasicRequirement>(
+                Enum<BasicRequirement::Require>(
+                    Enum<ResourceOrNonFungible::Resource>(Address("${owner_badge}"))
+                )
+            )
+        )
+    )
+    Address("${base_token}")
+    Address("${quote_token}")
+    Tuple(
+        Decimal("${k_in}"),
+        Decimal("${k_out}"),
+        Decimal("${fee}"),
+        Decimal("${decay_factor}")
+    )
+    Decimal("${initial_price}")
+;

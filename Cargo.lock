@@ -385,6 +385,7 @@ dependencies = [
 name = "defiplaza"
 version = "1.1.0"
 dependencies = [
+ "radix-transactions",
  "scrypto",
  "scrypto-test",
 ]

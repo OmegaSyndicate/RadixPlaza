@@ -1,0 +1,41 @@
+# Links ${pair}, its two pools and their LP tokens to the dApp definition account ${dapp_definition}, so
+# that wallets show them as part of the dApp. Owner only. Do this once per network, for each pair.
+#
+# Components (the pair and its pools) take a single dapp_definition, resources (the LP tokens) a list of
+# dapp_definitions. The link is only verified once the dApp definition claims these entities back
+# (admin/claim_dapp_entities.rtm). Look up the pools and LP tokens with read/pair_info.rtm.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair},
+#   ${base_pool}, ${quote_pool}, ${base_lp_token}, ${quote_lp_token}, ${dapp_definition}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+SET_METADATA
+    Address("${pair}")
+    "dapp_definition"
+    Enum<Metadata::Address>(Address("${dapp_definition}"))
+;
+SET_METADATA
+    Address("${base_pool}")
+    "dapp_definition"
+    Enum<Metadata::Address>(Address("${dapp_definition}"))
+;
+SET_METADATA
+    Address("${quote_pool}")
+    "dapp_definition"
+    Enum<Metadata::Address>(Address("${dapp_definition}"))
+;
+SET_METADATA
+    Address("${base_lp_token}")
+    "dapp_definitions"
+    Enum<Metadata::AddressArray>(Array<Address>(Address("${dapp_definition}")))
+;
+SET_METADATA
+    Address("${quote_lp_token}")
+    "dapp_definitions"
+    Enum<Metadata::AddressArray>(Array<Address>(Address("${dapp_definition}")))
+;

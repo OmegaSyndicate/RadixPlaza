@@ -1,0 +1,23 @@
+# Donates ${amount} of ${token} to the LPs of that token's pool in a PlazaStablePair: the tokens go into the
+# pool without minting LP tokens, so every LP's share grows. PlazaPair has no donations.
+#
+# If the token is in shortage, the donation counts toward its target as well as its reserves, so it does
+# not move the price. Fails while deposits are paused.
+#
+# Placeholders: ${account}, ${pair}, ${token}, ${amount}
+
+CALL_METHOD
+    Address("${account}")
+    "withdraw"
+    Address("${token}")
+    Decimal("${amount}")
+;
+TAKE_ALL_FROM_WORKTOP
+    Address("${token}")
+    Bucket("donation")
+;
+CALL_METHOD
+    Address("${pair}")
+    "donate_to_pool"
+    Bucket("donation")
+;

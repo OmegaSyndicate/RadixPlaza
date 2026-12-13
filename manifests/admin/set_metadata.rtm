@@ -1,0 +1,38 @@
+# Updates the metadata wallets and explorers show for ${pair}. Owner only. Instantiation sets all of these
+# (the name from the two token symbols, e.g. "DefiPlaza XRD/HUG Pair"); drop the ones to keep. The same
+# instruction works on the pools and the LP tokens, which the owner also owns.
+#
+# Placeholders: ${account} (holding the owner badge), ${owner_badge}, ${owner_badge_id} (e.g. #1#), ${pair},
+#   ${name}, ${description}, ${info_url}, ${icon_url}
+
+CALL_METHOD
+    Address("${account}")
+    "create_proof_of_non_fungibles"
+    Address("${owner_badge}")
+    Array<NonFungibleLocalId>(NonFungibleLocalId("${owner_badge_id}"))
+;
+SET_METADATA
+    Address("${pair}")
+    "name"
+    Enum<Metadata::String>("${name}")
+;
+SET_METADATA
+    Address("${pair}")
+    "description"
+    Enum<Metadata::String>("${description}")
+;
+SET_METADATA
+    Address("${pair}")
+    "info_url"
+    Enum<Metadata::Url>("${info_url}")
+;
+SET_METADATA
+    Address("${pair}")
+    "icon_url"
+    Enum<Metadata::Url>("${icon_url}")
+;
+SET_METADATA
+    Address("${pair}")
+    "tags"
+    Enum<Metadata::StringArray>(Array<String>("defiplaza", "dex", "amm"))
+;
