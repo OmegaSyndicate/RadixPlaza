@@ -30,7 +30,7 @@ struct Ctx {
 }
 
 impl Ctx {
-    /// A pair with the default volatile curve (k_in = 1, k_out = 2, decay 0.9995), 18-decimal tokens and
+    /// A pair with k_in = 1, k_out = 2 and decay 0.9995, 18-decimal tokens and
     /// `liquidity` / `liquidity` at price 1.
     fn new(fee: Decimal, liquidity: Decimal) -> Result<Self, RuntimeError> {
         let mut env = DefaultTestEnvironment::new();

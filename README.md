@@ -106,7 +106,8 @@ trade. This factor blends the old values with the current ones: both the referen
 (`factor · last_out_spot + (1 − factor) · incoming spot`). An outgoing trade therefore opens a bid-ask
 spread that closes gradually instead of instantly — a sandwich attacker would have to buy back at the
 widened price. The half-life of the spread is `ln 0.5 / ln decay_factor` minutes (e.g. ≈ 6.6 minutes for
-`0.9`, ≈ 23 hours for `0.9995`); `decay_factor = 0` closes it after one minute.
+`0.9`, ≈ 5.8 hours for the default `0.998`, ≈ 23 hours for `0.9995`); `decay_factor = 0` closes it after one
+minute.
 
 ### Anchoring the outgoing curve
 
@@ -168,12 +169,33 @@ change with `update_fee`:
 
 Both tokens must have a divisibility of at least 6, and `PlazaPair` needs an `initial_price > 0`.
 
-Example parameters:
+DefiPlaza's defaults:
 
-| Pair type | `k_in` | `k_out` | Notes |
-|---|---|---|---|
-| Volatile pair (DefiPlaza default) | 1 | 2 | Constant-product depth towards equilibrium, sparser away from it |
-| Stable pair | 0.001 | 0.002 | Highly concentrated around the peg |
+| Pair type | Blueprint | `k_in` | `k_out` | `fee` | `decay_factor` |
+|---|---|---|---|---|---|
+| A token against USD (e.g. ETH / USD) | `PlazaPair` | 0.1 | 10 | 0.01 | 0.998 |
+| Correlated tokens (e.g. ETH / BTC) | `PlazaPair` | 0.25 | 2.5 | 0.01 | 0.998 |
+| Two tokens pegged 1:1 (example) | `PlazaStablePair` | 0.001 | 0.002 | — | — |
+
+A `decay_factor` of 0.998 is a filter time constant of about 8 hours (`−1 / ln decay_factor` minutes). The
+volatile defaults come from backtests of the pair's own trade logic against hourly Binance prices from 2020 to
+December 2026, with an arbitrageur as the only trader ([`whitepaper/backtest/`](whitepaper/backtest),
+[`whitepaper/figures/`](whitepaper/figures)):
+
+- **A wide `k_out / k_in` ratio for tokens against USD.** Over ETH, BTC and ADA against USD, 0.1 / 10 ended
+  1.26× the value of holding the deposit (geometric mean; ETH 1.21, BTC 1.10, ADA 1.51), against 0.72–1.38
+  for a constant-product pool at the same fee. Any `k_in` from 0.02 to 0.2 does about as well.
+- **A narrower ratio for correlated tokens.** On ETH / BTC, 0.25 / 2.5 ended 1.13× holding (about 1.8% a
+  year), against 1.07 for a constant-product pool at the same fee.
+- **The filter.** Filters of about 5 to 11 hours did about equally well; below about 5 hours the pairs
+  went deep out of balance and lost value. 8 hours sits in the middle of that range, and a slower filter
+  keeps the spread open longer, which protects better against sandwiching (not modelled in the backtests).
+- **The fee.** With arbitrage as the only flow, a higher fee never costs volume, so the backtests cannot
+  choose it: value rises with the fee until the pair gets stuck out of balance (from about 2%, or 2.5–3% for
+  ETH / BTC). 1% is a judgement of what traders will pay; the owner can change it (`update_fee`).
+
+These are single price histories with no trading flow beyond arbitrage, so they rank settings rather than
+predict returns. The stable pair's parameters are only an example; no defaults have been fitted for it.
 
 ## API reference
 
@@ -410,7 +432,9 @@ docs/              Mathematical verification report
 
 - **The white paper's anchoring is out of date.** It describes anchoring the outgoing curve with a
   virtual *reference price*; `PlazaPair` now uses a virtual *target*. The two are identical for
-  `k_out = 1` and differ slightly otherwise, so parameter fits with `k_out ≠ 1` should be redone.
+  `k_out = 1` and differ otherwise. Its parameter fits were redone for the current curves in
+  [`whitepaper/figures/`](whitepaper/figures) (see [Configuration](#configuration)), but the paper's text
+  and figures have not been updated yet.
 - **Rounding at very low `k`.** With 18-decimal tokens, zero fee and very low `k` (around 0.001 or
   less), the spread of a tiny round trip can fall below the truncation error of the curve math, so an
   immediate round trip occasionally returns ~10⁻¹⁵ more than it put in (growing roughly with liquidity).

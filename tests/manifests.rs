@@ -155,8 +155,9 @@ fn every_template_runs_against_the_package() {
     r.set_address("base_token", base);
     r.set_address("quote_token", quote);
 
-    // A volatile pair of base and quote, and a stable pair of quote and a third token
-    let config = [("k_in", "1"), ("k_out", "2"), ("fee", "0.003"), ("decay_factor", "0.9995"), ("initial_price", "1")];
+    // A volatile pair of base and quote with the defaults for a token against USD, and a stable pair of quote and a
+    // third token
+    let config = [("k_in", "0.1"), ("k_out", "10"), ("fee", "0.01"), ("decay_factor", "0.998"), ("initial_price", "1")];
     let receipt = r.run("deploy/instantiate_pair.rtm", &config);
     let pair = receipt.expect_commit_success().new_component_addresses()[0];
     r.set_address("pair", pair);
@@ -178,7 +179,7 @@ fn every_template_runs_against_the_package() {
         r.run("liquidity/add_liquidity.rtm", &[("pair", p), ("token", token), ("amount", "10000")]).expect_commit_success();
     }
     let ((base_pool, quote_pool), config, state, paused) = r.pair_info("pair");
-    assert!(config.fee == dec!(0.003) && state.shortage == Shortage::Equilibrium && paused == PauseState::default());
+    assert!(config.fee == dec!(0.01) && state.shortage == Shortage::Equilibrium && paused == PauseState::default());
     let (base_lp, quote_lp) = (r.pool_unit(base_pool), r.pool_unit(quote_pool));
     assert_eq!((r.balance(base_lp), r.balance(quote_lp)), (dec!(10000), dec!(10000)));
     r.set_address("base_pool", base_pool);

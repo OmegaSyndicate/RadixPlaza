@@ -9,9 +9,10 @@
 #
 # Placeholders: ${package}, ${owner_badge}, ${base_token}, ${quote_token}, ${k_in}, ${k_out}, ${fee},
 #   ${decay_factor}, ${initial_price}
-#   k_in >= 0.001, k_out > k_in, 0 <= fee < 0.1, 0 <= decay_factor < 1. DefiPlaza's default volatile pair
-#   uses k_in 1, k_out 2, fee 0.003, decay_factor 0.9995. initial_price is the price of one base token in
-#   quote tokens.
+#   k_in >= 0.001, k_out > k_in, 0 <= fee < 0.1, 0 <= decay_factor < 1. DefiPlaza's defaults: k_in 0.1,
+#   k_out 10 for a token against USD; k_in 0.25, k_out 2.5 for correlated tokens (e.g. ETH / BTC); for both,
+#   fee 0.01 and decay_factor 0.998 (a price filter of about 8 hours). initial_price is the price of one
+#   base token in quote tokens.
 
 CALL_FUNCTION
     Address("${package}")
