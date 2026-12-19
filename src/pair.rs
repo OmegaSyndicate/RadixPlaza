@@ -274,13 +274,12 @@ mod plazapair {
         }
 
         /// What the trade engine reads of this pair.
-        fn view(&self) -> PairView<'_> {
+        fn view(&self) -> PairView<'_, LedgerPools<'_>> {
             PairView {
                 model: PriceModel::Drifting,
                 config: &self.config,
                 state: self.state,
-                base_pool: &self.base_pool,
-                quote_pool: &self.quote_pool,
+                pools: LedgerPools { base_pool: &self.base_pool, quote_pool: &self.quote_pool },
                 base_divisibility: self.base_divisibility,
                 quote_divisibility: self.quote_divisibility,
             }

@@ -26,25 +26,40 @@ pub enum PriceModel {
     Pegged,
 }
 
+/// Where the engine reads a pair's reserves. On ledger these are its two pools (`LedgerPools`); the engine itself
+/// never touches the ledger, so that it can also be run natively, e.g. to backtest a pair against market data.
+pub trait PoolReserves {
+    /// The reserves of the quote (`is_quote`) or base token's pool: its own, primary token first and the counter
+    /// token (its surplus) second, as `pool_reserves` reads them.
+    fn reserves(&self, is_quote: bool) -> (Decimal, Decimal);
+}
+
+/// A pair's two pools on ledger.
+pub struct LedgerPools<'a> {
+    pub base_pool: &'a Global<TwoResourcePool>,
+    pub quote_pool: &'a Global<TwoResourcePool>,
+}
+
+impl PoolReserves for LedgerPools<'_> {
+    fn reserves(&self, is_quote: bool) -> (Decimal, Decimal) {
+        match is_quote {
+            true => pool_reserves(self.quote_pool),
+            false => pool_reserves(self.base_pool),
+        }
+    }
+}
+
 /// What the engine reads of a pair to quote a trade on it.
-pub struct PairView<'a> {
+pub struct PairView<'a, R: PoolReserves> {
     pub model: PriceModel,
     pub config: &'a PairConfig,
     pub state: PairState,
-    pub base_pool: &'a Global<TwoResourcePool>,
-    pub quote_pool: &'a Global<TwoResourcePool>,
+    pub pools: R,
     pub base_divisibility: u8,
     pub quote_divisibility: u8,
 }
 
-impl PairView<'_> {
-    fn pool(&self, is_quote: bool) -> &Global<TwoResourcePool> {
-        match is_quote {
-            true => self.quote_pool,
-            false => self.base_pool,
-        }
-    }
-
+impl<R: PoolReserves> PairView<'_, R> {
     fn divisibility(&self, is_quote: bool) -> u8 {
         match is_quote {
             true => self.quote_divisibility,
@@ -72,7 +87,7 @@ impl PairView<'_> {
         match self.model {
             PriceModel::Pegged => (stored, stored),
             PriceModel::Drifting => {
-                let (actual, surplus) = pool_reserves(self.pool(is_quote));
+                let (actual, surplus) = self.pools.reserves(is_quote);
                 let shortfall = state.target_ratio * actual - actual;
                 let last_spot = oriented(state.last_out_spot, is_quote);
                 let p_fit = match shortfall > ZERO && state.target_ratio - ONE > MIN_FIT_SHORTFALL {
@@ -123,11 +138,10 @@ pub fn oriented(price: Decimal, is_quote: bool) -> Decimal {
 ///
 /// # Panics
 /// If `input_amount` is not positive.
-pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool, now: i64) -> Quote {
+pub fn quote_trade<R: PoolReserves>(pair: &PairView<R>, input_amount: Decimal, input_is_quote: bool, now: i64) -> Quote {
     assert!(input_amount > ZERO, "Invalid input amount");
     let config = pair.config;
     let output_is_quote = !input_is_quote;
-    let (input_pool, output_pool) = (pair.pool(input_is_quote), pair.pool(output_is_quote));
     let (input_divisibility, output_divisibility) = (pair.divisibility(input_is_quote), pair.divisibility(output_is_quote));
     let mut state = pair.state;
 
@@ -149,7 +163,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
     // Incoming leg, on the input token's pool
     let (mut incoming_in, mut incoming_out) = (ZERO, ZERO);
     if input_in_shortage {
-        let (actual, surplus) = pool_reserves(input_pool);
+        let (actual, surplus) = pair.pools.reserves(input_is_quote);
         let target = match actual > ZERO {
             true => calc_target_ratio(p_ref, actual, surplus, config.k_in) * actual,
             false => ZERO,
@@ -177,7 +191,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
     // equilibrium, so the state's target ratio and last outgoing spot price are the output pool's.
     let (mut outgoing_in, mut outgoing_out) = (ZERO, ZERO);
     let (actual, surplus) = match incoming_in < tradable {
-        true => pool_reserves(output_pool),
+        true => pair.pools.reserves(output_is_quote),
         false => (ZERO, ZERO),
     };
     if actual > ZERO {
@@ -235,7 +249,7 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
     };
     let output_amount = incoming_out + outgoing_out;
     let fee = round_in(config.fee * output_amount, output_divisibility);
-    let state = state_after_fee(state, pair.base_pool, pair.quote_pool, &allocation, input_is_quote, fee);
+    let state = state_after_fee(state, &pair.pools, &allocation, input_is_quote, fee);
 
     let quote = Quote { output: output_amount - fee, remainder: input_amount - amount_traded, fee, allocation, state };
     refund_without_output(input_amount, pair.state, quote)
@@ -244,19 +258,18 @@ pub fn quote_trade(pair: &PairView, input_amount: Decimal, input_is_quote: bool,
 /// The state after a trade's `fee` is donated to the output token's pool: `state` is the state after the trade
 /// itself, and `allocation` what the trade pays out of each pool, so the pool's reserves are read as they will be
 /// once the trade is applied.
-fn state_after_fee(
+fn state_after_fee<R: PoolReserves>(
     state: PairState,
-    base_pool: &Global<TwoResourcePool>,
-    quote_pool: &Global<TwoResourcePool>,
+    pools: &R,
     allocation: &TradeAllocation,
     input_is_quote: bool,
     fee: Decimal,
 ) -> PairState {
-    let (pool, paid_out) = match input_is_quote {
-        true => (base_pool, allocation.base_base),
-        false => (quote_pool, allocation.quote_quote),
+    let paid_out = match input_is_quote {
+        true => allocation.base_base,
+        false => allocation.quote_quote,
     };
-    let actual = pool_reserves(pool).0 - paid_out;
+    let actual = pools.reserves(!input_is_quote).0 - paid_out;
     state_after_donation(state, !input_is_quote, actual, fee)
 }
 
