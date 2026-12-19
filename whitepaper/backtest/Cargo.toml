@@ -1,0 +1,16 @@
+[package]
+name = "backtest"
+version = "0.1.0"
+edition = "2021"
+description = "Backtests PlazaPair's trade engine against historic prices, natively, for the whitepaper figures"
+
+[dependencies]
+defiplaza = { path = "../.." }
+scrypto = "1.4.0"
+
+[profile.release]
+opt-level = 3
+debug = false
+
+# Not part of any ancestor workspace (see the package's own Cargo.toml)
+[workspace]
