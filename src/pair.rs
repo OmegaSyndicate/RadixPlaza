@@ -82,24 +82,23 @@ mod plazapair {
     impl PlazaPair {
         /// Instantiates a new PlazaPair.
         /// 
-        /// The function sets the state of the newly created PlazaPair and creates two `TwoResourcePool`s (base and 
+        /// The function sets the state of the newly created PlazaPair and creates two `TwoResourcePool`s (base and
         /// quote). It asserts a series of conditions relating to the input parameters to ensure they are within
-        /// acceptable ranges. It also creates two Vaults for the minimal liquidity. This is used in `add_liquidity`
-        /// operations if the pool is empty. The pair will be initialised without liquidity, so liquidity needs
-        /// to be added before any trades can take place.
+        /// acceptable ranges. The pair is initialised without liquidity, so liquidity needs to be added before any
+        /// trades can take place.
         ///
         /// # Arguments
         ///
         /// * `owner_role` - the owner of PlazaPair.
-        /// * `base_bucket` - The bucket for the base token.
-        /// * `quote_bucket` - The bucket for the quote token.
+        /// * `base_address` - The base token.
+        /// * `quote_address` - The quote token.
         /// * `config` - A `PairConfig` instance containing the configuration for the PlazaPair.
-        /// * `initial_price` - The initial price of the currency pair.
+        /// * `initial_price` - The initial price of the currency pair, base in quote.
         ///
         /// # Panics
         ///
-        /// This function will panic if constraints on the parameters are not met (such as invalid base amount,
-        /// quote amount, dissolve delay, fee level or decay factor).
+        /// This function will panic if constraints on the parameters are not met (such as the token divisibilities,
+        /// the curve exponents, the fee, the decay factor or a non-positive initial price).
         ///
         /// # Returns
         ///
@@ -142,29 +141,28 @@ mod plazapair {
             .globalize()
         }
 
-        /// Adds liquidity to the appropriate pool in return for LP tokens.
+        /// Adds base or quote tokens, whichever `input_bucket` holds, to their own pool in return for its LP tokens.
         ///
-        /// This function takes an `input_bucket` representing the amount of liquidity to be added to the pool. 
-        /// The `is_quote` boolean determines whether the liquidity is added to the quote pool (true) or the 
-        /// base pool (false). Depending on the state of the selected pool and if it's in shortage, the function
-        /// performs various calculations to ensure the correct amount of LP tokens are minted and returned.
+        /// If that token is in shortage, its pool also holds counter tokens, and the liquidity has to be added in
+        /// the same ratio: `co_liquidity_bucket` must then hold the counter tokens. If the pool is empty instead,
+        /// the shortage is void and the pair is reset to equilibrium at its reference price.
         ///
         /// # Arguments
         ///
-        /// * `input_bucket`: A `Bucket` object representing the amount of liquidity being added to the pool.
-        /// * `co_liquidity_bucket`: An optional bucket that is contains the counter liquidity tokens in case the
-        ///   token that is being added is currently in shortage.
+        /// * `input_bucket`: The tokens to add.
+        /// * `co_liquidity_bucket`: The counter tokens, required if the token being added is in shortage.
         ///
         /// # Returns
         ///
-        /// * A `Bucket` object representing the amount of LP tokens received in exchange for the added liquidity.
-        /// * An `Option<Bucket>` object representing the remainder if there is any.
+        /// * The LP tokens.
+        /// * The change, if any: the part of the input or of the co-liquidity that was not needed.
         ///
         /// # Panics
         ///
         /// * If `input_bucket` holds neither the base nor the quote token.
-        /// * This function may panic if it cannot find the remainder bucket from the pool's `contribute`
-        ///   call when the pool is not in shortage.
+        /// * If the token is in shortage and no co-liquidity is given.
+        /// * If deposits are paused.
+        /// * If the deposit would mint fewer than 10^-9 LP tokens ("Deposit too small for this pool").
         ///
         /// # Events
         ///

@@ -170,11 +170,14 @@ mod stablepair {
         /// # Returns
         ///
         /// * The LP tokens.
-        /// * The part of the input that was not needed, if any.
+        /// * The change, if any: the part of the input or of the co-liquidity that was not needed.
         ///
         /// # Panics
         ///
         /// * If `input_bucket` holds neither the base nor the quote token.
+        /// * If the token is in shortage and no co-liquidity is given.
+        /// * If deposits are paused.
+        /// * If the deposit would mint fewer than 10^-9 LP tokens ("Deposit too small for this pool").
         ///
         /// # Events
         ///

@@ -351,6 +351,10 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
 - **Rounding favours the pool.** Amounts entering a pool are rounded up and amounts leaving it rounded
   down, at the divisibility of the token concerned. `quote` accepts any `Decimal`, but trades only whole
   units of the input token: anything finer is returned in the remainder.
+- **Deposits mint at least 10⁻⁹ LP tokens.** The native pool truncates the LP tokens it mints to 18
+  decimals, so a depositor loses less than 10⁻¹⁸ of an LP token. `add_liquidity` rejects a deposit that
+  would mint fewer than 10⁻⁹ ("Deposit too small for this pool"), which keeps that loss below 10⁻⁹ of
+  the deposit. In a pool with many LPs this only rules out dust deposits.
 - **Partial fills.** The outgoing curve never fully drains a pool, but if the output token has no
   liquidity on the outgoing side (e.g. nobody has added any yet), `swap` trades what it can and returns
   the rest of the input as the second bucket.
@@ -455,6 +459,10 @@ docs/              Mathematical verification report
   less), the spread of a tiny round trip can fall below the truncation error of the curve math, so an
   immediate round trip occasionally returns ~10⁻¹⁵ more than it put in (growing roughly with liquidity).
   Any non-zero fee or tokens with fewer decimals remove this, and it is far below the swap royalty.
+- **A pool's only LP can close it to new deposits.** By redeeming all but a tiny amount of their LP
+  tokens and letting swap fees build up behind what is left, the only LP of a pool can make each LP token
+  worth so much that any affordable deposit mints fewer than 10⁻⁹ LP tokens and is rejected. It
+  costs depositors nothing, and the pool opens again once the LP redeems the rest.
 
 ## License
 

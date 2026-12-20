@@ -438,3 +438,141 @@ fn stable_random_adds_in_quote_shortage_never_dilute_lps() -> Result<(), Runtime
     make_quote_shortage(&mut s, &mut pair)?;
     run_fuzz(&mut s, &mut pair, true, 0x57AB1E, 60)
 }
+
+// ---------------------------------------------------------------------------------------------------
+// New LPs: a deposit must mint at least MIN_LP_MINT LP units (both blueprints)
+// ---------------------------------------------------------------------------------------------------
+//
+// The native pool truncates the LP units it mints to 18 decimals, so a depositor loses less than one smallest LP
+// unit. That is only noticeable when one LP unit is backed by far more than one token: when a pool's LP supply has
+// been redeemed down to almost nothing and fees have built up behind what is left. Requiring every deposit to mint
+// at least 10^-9 LP units, 10^9 smallest units, caps the loss at 10^-9 of the deposit.
+
+/// The pair's `MIN_LP_MINT` (`src/constants.rs`).
+const MIN_LP_MINT: Decimal = dec!("0.000000001");
+
+/// Leaves `kept` LP units in the base pool and builds up fees behind them. With quote in shortage, buying BTC takes it
+/// from the quote pool's surplus, and the 2% fee is paid into the base pool, which mints nothing for it. Returns the
+/// base pool, which then holds about 0.001 BTC for `kept` LP units.
+fn base_pool_with_fees_behind(
+    s: &mut Setup,
+    pair: &mut AnyPair,
+    base_lp: Bucket,
+    kept: Decimal,
+    stable: bool,
+) -> Result<ComponentAddress, RuntimeError> {
+    make_quote_shortage(s, pair)?;
+    let redeemed = base_lp.take(base_lp.amount(&mut s.env)? - kept, &mut s.env)?;
+    let (main, other) = pair.remove_liquidity(redeemed, &mut s.env)?;
+    put_back(s, main)?;
+    put_back(s, other)?;
+
+    let spend = if stable { dec!("0.05") } else { dec!(5_000) };
+    let (out, remainder) = pair.swap(s.xrd.take(spend, &mut s.env)?, &mut s.env)?;
+    put_back(s, out)?;
+    if let Some(remainder) = remainder { put_back(s, remainder)?; }
+    assert!(pair.shortage(&mut s.env) == Shortage::QuoteShortage, "Expected QuoteShortage");
+
+    let (base_pool, _) = pair.pools(&mut s.env);
+    let pool = snapshot(&mut s.env, base_pool)?;
+    let btc_address = s.btc.resource_address(&mut s.env)?;
+    assert_eq!(pool.supply, kept);
+    assert!(pool.reserves[&btc_address] > dec!("0.0009"), "base pool reserves: {:?}", pool.reserves);
+    Ok(base_pool)
+}
+
+/// A deposit whose exact LP amount is about 1.5 smallest units. The native pool would mint 1, leaving about a fifth of
+/// the deposit to the LP units already in the pool; the pair rejects it instead.
+fn deposit_rounded_to_few_lp_units_is_rejected(stable: bool) -> Result<(), RuntimeError> {
+    let mut s = setup()?;
+    let (mut pair, base_lp, _) = instantiate(&mut s, stable)?;
+    let base_pool = base_pool_with_fees_behind(&mut s, &mut pair, base_lp, Decimal::from_attos(I192::from(2)), stable)?;
+    let btc_address = s.btc.resource_address(&mut s.env)?;
+    let reserve = snapshot(&mut s.env, base_pool)?.reserves[&btc_address];
+
+    let amount = (reserve * dec!("0.75")).checked_round(8, RoundingMode::ToZero).unwrap();
+    let result = pair.add_liquidity(s.btc.take(amount, &mut s.env)?, None, &mut s.env);
+    assert_panics_with(result, "Deposit too small for this pool");
+    Ok(())
+}
+
+/// A deposit whose exact LP amount is about 1.5 times the minimum goes through, and its LP units are worth what it
+/// put in, less at most 10^-9 of it. The LPs already in the pool are not diluted either.
+fn deposit_above_the_minimum_loses_at_most_the_bound(stable: bool) -> Result<(), RuntimeError> {
+    let mut s = setup()?;
+    let (mut pair, base_lp, _) = instantiate(&mut s, stable)?;
+    let kept = dec!("0.000000000001");
+    let base_pool = base_pool_with_fees_behind(&mut s, &mut pair, base_lp, kept, stable)?;
+    let btc_address = s.btc.resource_address(&mut s.env)?;
+    let reserve = snapshot(&mut s.env, base_pool)?.reserves[&btc_address];
+
+    let amount = (MIN_LP_MINT * dec!("1.5") / kept * reserve).checked_round(8, RoundingMode::ToZero).unwrap();
+    let input = s.btc.take(amount, &mut s.env)?;
+    let (lp, change) = checked_add(&mut s, &mut pair, base_pool, input, None, "deposit above the minimum")?;
+    assert!(change.is_none(), "Unexpected change");
+    let minted = lp.amount(&mut s.env)?;
+    assert!(minted >= MIN_LP_MINT, "minted {}", minted);
+
+    let after = snapshot(&mut s.env, base_pool)?;
+    let value = PreciseDecimal::from(minted) * PreciseDecimal::from(after.reserves[&btc_address])
+        / PreciseDecimal::from(after.supply);
+    let deposited = PreciseDecimal::from(amount);
+    assert!(value <= deposited, "LP units worth {} for a deposit of {}", value, deposited);
+    assert!(
+        deposited - value <= deposited * PreciseDecimal::from(MIN_LP_MINT),
+        "Lost {} of a deposit of {}", deposited - value, deposited
+    );
+    Ok(())
+}
+
+/// The first deposit into an empty pool mints as many LP units as tokens, so it has to bring at least the minimum.
+fn first_deposit_below_the_minimum_is_rejected(stable: bool) -> Result<(), RuntimeError> {
+    let mut s = setup()?;
+    let btc_address = s.btc.resource_address(&mut s.env)?;
+    let xrd_address = s.xrd.resource_address(&mut s.env)?;
+    let mut pair = match stable {
+        true => AnyPair::Stable(PlazaStablePair::instantiate_pair(OwnerRole::None, btc_address, xrd_address, CONFIG, s.package, &mut s.env)?),
+        false => AnyPair::Plaza(PlazaPair::instantiate_pair(OwnerRole::None, btc_address, xrd_address, CONFIG, dec!(100_000), s.package, &mut s.env)?),
+    };
+
+    // Exactly the minimum is fine
+    let (lp, _) = pair.add_liquidity(s.xrd.take(MIN_LP_MINT, &mut s.env)?, None, &mut s.env)?;
+    assert_eq!(lp.amount(&mut s.env)?, MIN_LP_MINT);
+    let (main, other) = pair.remove_liquidity(lp, &mut s.env)?;
+    put_back(&mut s, main)?;
+    put_back(&mut s, other)?;
+
+    let result = pair.add_liquidity(s.xrd.take(MIN_LP_MINT / dec!(10), &mut s.env)?, None, &mut s.env);
+    assert_panics_with(result, "Deposit too small for this pool");
+    Ok(())
+}
+
+#[test]
+fn plaza_deposit_rounded_to_few_lp_units_is_rejected() -> Result<(), RuntimeError> {
+    deposit_rounded_to_few_lp_units_is_rejected(false)
+}
+
+#[test]
+fn stable_deposit_rounded_to_few_lp_units_is_rejected() -> Result<(), RuntimeError> {
+    deposit_rounded_to_few_lp_units_is_rejected(true)
+}
+
+#[test]
+fn plaza_deposit_above_the_minimum_loses_at_most_the_bound() -> Result<(), RuntimeError> {
+    deposit_above_the_minimum_loses_at_most_the_bound(false)
+}
+
+#[test]
+fn stable_deposit_above_the_minimum_loses_at_most_the_bound() -> Result<(), RuntimeError> {
+    deposit_above_the_minimum_loses_at_most_the_bound(true)
+}
+
+#[test]
+fn plaza_first_deposit_below_the_minimum_is_rejected() -> Result<(), RuntimeError> {
+    first_deposit_below_the_minimum_is_rejected(false)
+}
+
+#[test]
+fn stable_first_deposit_below_the_minimum_is_rejected() -> Result<(), RuntimeError> {
+    first_deposit_below_the_minimum_is_rejected(true)
+}

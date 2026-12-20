@@ -423,11 +423,21 @@ pub fn pool_reserves(pool: &Global<TwoResourcePool>) -> (Decimal, Decimal) {
 ///
 /// If that cannot be met the transaction aborts, so existing LPs are protected either way.
 ///
+/// The depositor is protected too. The native pool truncates the LP units it mints to whole attos, so the depositor
+/// loses less than one atto of LP units. Every contribution must mint at least `MIN_LP_MINT`, i.e. 10^9 attos, which
+/// keeps that loss below 10^-9 of the deposit however much each LP unit is backed by. Without it, a pool whose LP
+/// supply has been redeemed down to a few attos while fees built up behind them could round a deposit down by a large
+/// part of its value. The first contribution to an empty pool must meet the minimum as well.
+///
 /// Arguments:
 /// * `pool`: The pool to contribute to. This component must hold its pool manager role.
 /// * `buckets`: The two buckets to contribute, as passed to `TwoResourcePool::contribute`.
 ///
 /// Returns the minted LP units and the change, if any is left.
+///
+/// # Panics
+/// * If the contribution mints fewer than `MIN_LP_MINT` LP units.
+/// * If it would dilute the LPs already in the pool and the change can't make up the difference.
 pub fn contribute_to_pool(
     pool: &mut Global<TwoResourcePool>,
     buckets: (Bucket, Bucket),
@@ -436,6 +446,7 @@ pub fn contribute_to_pool(
     let (lp_bucket, mut change) = pool.contribute((buckets.0.as_fungible(), buckets.1.as_fungible()));
 
     let minted = lp_bucket.amount();
+    assert!(minted >= MIN_LP_MINT, "Deposit too small for this pool");
     let supply_after = ResourceManager::from(lp_bucket.resource_address())
         .total_supply()
         .expect("Pool unit supply is always tracked");
