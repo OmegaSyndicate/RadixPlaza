@@ -1,12 +1,23 @@
 # Adds ${amount} of ${token} (the pair's base or quote token) to that token's own pool, in return for the
-# pool's LP tokens.
+# pool's LP tokens, ${lp_token}, and aborts unless at least ${min_lp_amount} of them come out.
 #
 # Use this when ${token} is not in shortage, or its pool is empty: liquidity is then single-sided. If the
 # token is in shortage (get_state: shortage is BaseShortage for the base token, QuoteShortage for the quote
 # token), its pool also holds the other token and the deposit fails without co-liquidity: use
 # add_liquidity_in_shortage.rtm instead. Fails while deposits are paused.
 #
-# Placeholders: ${account}, ${pair}, ${token}, ${amount}
+# Preview the transaction and set ${min_lp_amount} a little below the LP tokens the preview returns. The
+# LP tokens minted depend on the pool's reserves per LP token, which fees raise only slowly; the assertion
+# aborts the deposit if the pool changed in some other way between preview and execution. A trade that
+# puts ${token} into shortage in the meantime makes the deposit fail on its own.
+#
+# The assertion does not check the price. The deposited tokens are traded at the pair's prices, and a
+# deposit into an empty pool starts trading at or near the reference price stored in the pair (get_state:
+# p0, base in quote): a new pair's initial price, or where the pair last stood, which can be far from the
+# market. Compare it with the market before depositing: a price that is already wrong when the
+# transaction is previewed passes the assertion.
+#
+# Placeholders: ${account}, ${pair}, ${token}, ${amount}, ${lp_token}, ${min_lp_amount}
 
 CALL_METHOD
     Address("${account}")
@@ -23,6 +34,10 @@ CALL_METHOD
     "add_liquidity"
     Bucket("liquidity")
     None
+;
+ASSERT_WORKTOP_CONTAINS
+    Address("${lp_token}")
+    Decimal("${min_lp_amount}")
 ;
 CALL_METHOD
     Address("${account}")

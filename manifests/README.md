@@ -45,8 +45,12 @@ royalties.
 
 | Template | Does |
 |---|---|
-| [`add_liquidity.rtm`](liquidity/add_liquidity.rtm) | Adds one token to its pool, single-sided (no shortage) |
-| [`add_liquidity_in_shortage.rtm`](liquidity/add_liquidity_in_shortage.rtm) | Adds a token in shortage, with the other token as co-liquidity |
+| [`add_liquidity.rtm`](liquidity/add_liquidity.rtm) | Adds one token to its pool, single-sided (no shortage), with a minimum of LP tokens |
+| [`add_liquidity_in_shortage.rtm`](liquidity/add_liquidity_in_shortage.rtm) | Adds a token in shortage, with the other token as co-liquidity, and minimums for the LP tokens and the co-liquidity change |
+
+The assertions in the two deposit templates abort a deposit into a pool that changed between preview and
+execution. They don't check the price the pair trades the deposit at: compare it with the market before
+depositing, especially for an empty pool (see [Adding liquidity](../README.md#adding-liquidity)).
 | [`remove_liquidity.rtm`](liquidity/remove_liquidity.rtm) | Redeems LP tokens of either pool |
 | [`donate_to_pool.rtm`](liquidity/donate_to_pool.rtm) | Gives tokens to a stable pair pool's LPs |
 
@@ -104,6 +108,8 @@ royalties.
 | `${dapp_definition}` | The dApp definition account |
 | `${amount}`, `${co_amount}` | Token amounts, as decimals (`"100"`, `"0.5"`) |
 | `${min_output}` | The least output a swap may return without aborting |
+| `${min_lp_amount}` | The fewest LP tokens a deposit may return without aborting |
+| `${min_co_change}` | The least unused co-liquidity a deposit in shortage may return without aborting |
 | `${input_is_quote}` | `true` to quote quote tokens in, `false` for base tokens |
 | `${k_in}`, `${k_out}`, `${fee}`, `${decay_factor}`, `${initial_price}` | Pair configuration (see [Configuration](../README.md#configuration)) |
 | `${new_fee}` | The new trading fee |

@@ -1,13 +1,27 @@
 # Adds ${amount} of ${token} to its own pool while that token is in shortage, together with up to
-# ${co_amount} of the pair's other token, ${counter_token}, as co-liquidity.
+# ${co_amount} of the pair's other token, ${counter_token}, as co-liquidity. Aborts unless at least
+# ${min_lp_amount} of the pool's LP tokens, ${lp_token}, and at least ${min_co_change} of the co-liquidity
+# come back.
 #
 # A pool in shortage holds both tokens, so liquidity must be added in the pool's current ratio of the two
 # (get_pools, then the pool's vault amounts). Whichever side is in excess comes back as change, so offering
-# a little more co-liquidity than the ratio needs is safe. If the shortage has cleared by the time the
-# transaction runs, the whole ${amount} is added single-sided and the co-liquidity is returned.
-# Fails while deposits are paused.
+# a little more co-liquidity than the ratio needs is safe. Fails while deposits are paused.
 #
-# Placeholders: ${account}, ${pair}, ${token}, ${amount}, ${counter_token}, ${co_amount}
+# Preview the transaction and set ${min_lp_amount} and ${min_co_change} a little below the LP tokens and the
+# co-liquidity change the preview returns. Together they fix the ratio at which the deposit joins the pool,
+# and abort it if a trade moved the pool between preview and execution:
+# - a trade that bought ${token} from the pool raised the co-liquidity needed, so less of it comes back,
+#   or none and fewer LP tokens once the co-liquidity runs out;
+# - a trade that sold ${token} to the pool means fewer LP tokens for ${amount}.
+# If the shortage cleared in the meantime, the whole ${amount} is added single-sided and all of the
+# co-liquidity comes back. The pool then holds more ${token}, so this mints fewer LP tokens, and unless
+# the shortage was small the LP assertion aborts the deposit.
+#
+# The assertions do not check the price: compare the pair's price with the market before depositing (see
+# add_liquidity.rtm).
+#
+# Placeholders: ${account}, ${pair}, ${token}, ${amount}, ${counter_token}, ${co_amount}, ${lp_token},
+# ${min_lp_amount}, ${min_co_change}
 
 CALL_METHOD
     Address("${account}")
@@ -34,6 +48,14 @@ CALL_METHOD
     "add_liquidity"
     Bucket("liquidity")
     Some(Bucket("co_liquidity"))
+;
+ASSERT_WORKTOP_CONTAINS
+    Address("${lp_token}")
+    Decimal("${min_lp_amount}")
+;
+ASSERT_WORKTOP_CONTAINS
+    Address("${counter_token}")
+    Decimal("${min_co_change}")
 ;
 CALL_METHOD
     Address("${account}")

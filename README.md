@@ -262,7 +262,8 @@ Admin methods, on both blueprints (see [Roles and pausing](#roles-and-pausing)):
 All other methods are public. **Adding liquidity to a pool in shortage** requires `co_liquidity`: counter
 tokens in the pool's current ratio, since the pool holds both. Adding to a complete pool is single-sided;
 pass `None`. Co-liquidity passed when none is needed (for example because the shortage cleared between
-preview and execution) is returned as change.
+preview and execution) is returned as change. See [Adding liquidity](#adding-liquidity) for how to guard a
+deposit.
 
 ### Roles and pausing
 
@@ -327,8 +328,8 @@ methods are free. Royalties accrue to the package and are claimed by its owner w
 [`manifests/`](manifests) holds a template for every operation, each documented in its header comment:
 
 - **`deploy/`**: owner and guardian badges, and instantiating either kind of pair.
-- **`liquidity/`**: adding liquidity, single-sided or with co-liquidity for a pool in shortage, removing
-  it, and donating to a stable pair.
+- **`liquidity/`**: adding liquidity, single-sided or with co-liquidity for a pool in shortage, with
+  minimums on what comes back; removing it, and donating to a stable pair.
 - **`trade/`**: a swap with a minimum output, and a multi-hop swap through two pairs.
 - **`read/`**: previews of a quote and of everything about a pair.
 - **`admin/`**: the fee, the guardian, pausing, metadata and the dApp definition, royalties and handing
@@ -366,6 +367,28 @@ CALL_METHOD Address("${account}") "try_deposit_batch_or_abort" Expression("ENTIR
   see no decay.
 - **Off-chain math.** The crate also builds as a Rust library: `defiplaza::curves` (the pure curve
   functions) and `defiplaza::types` are public.
+
+### Adding liquidity
+
+A deposit can go wrong in two ways, and each needs its own guard.
+
+- **The pool changes between preview and execution.** A deposit into a pool in shortage joins it at the
+  pool's ratio of its two tokens, and a trade that lands just before the deposit moves that ratio. Guard
+  the deposit with `ASSERT_WORKTOP_CONTAINS` on the LP tokens and on the unused co-liquidity, each a
+  little below what the preview returns. A trade that bought the token from the pool leaves less
+  co-liquidity change (or, once the co-liquidity runs out, fewer LP tokens); one that sold the token to
+  the pool leaves fewer LP tokens. A minimum on the LP tokens alone misses the first case when the
+  co-liquidity is ample, because the deposit then mints *more* LP tokens. A deposit into a pool that isn't
+  in shortage is single-sided: a trade that puts its token in shortage in the meantime makes it fail
+  ("co-liquidity required"), and a minimum on the LP tokens catches other changes to the pool. The
+  deposit templates in [`manifests/liquidity/`](manifests/liquidity) include these assertions.
+- **The pair's price is off to begin with.** The deposited tokens are traded at the pair's prices, and
+  the assertions don't look at prices: a price that is already off when the deposit is previewed passes
+  them. This matters most for an empty pool, whose tokens start trading at or near the reference price
+  `p0` (`get_state`, base in quote). That is a new pair's `initial_price`, or, for a pool whose LPs have
+  all withdrawn, the price where the pair last stood, which can be far from today's market. If the token
+  of an empty pool was in shortage, the deposit resets the pair to equilibrium at `p0`. Compare `p0` with
+  the market before depositing into an empty pool.
 
 ## Building and testing
 

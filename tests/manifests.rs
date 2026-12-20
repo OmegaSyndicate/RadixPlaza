@@ -37,8 +37,7 @@ impl Runner {
     }
 
     fn set_address(&mut self, name: &str, address: impl Into<GlobalAddress>) {
-        let encoded = AddressBech32Encoder::for_simulator().encode(address.into().as_node_id().as_bytes()).unwrap();
-        self.set(name, encoded);
+        self.set(name, encode(address));
     }
 
     /// Runs the template at `path` (relative to `manifests/`), with `values` taking precedence over the stored
@@ -99,6 +98,11 @@ impl Runner {
         let result = receipt.expect_commit_success();
         (result.output(2), result.output(3), result.output(4), result.output(5))
     }
+}
+
+/// An address as it appears in a manifest on the simulator, in Bech32.
+fn encode(address: impl Into<GlobalAddress>) -> String {
+    AddressBech32Encoder::for_simulator().encode(address.into().as_node_id().as_bytes()).unwrap()
 }
 
 fn manifests_dir() -> PathBuf {
@@ -171,12 +175,18 @@ fn every_template_runs_against_the_package() {
     let stable_pair = receipt.expect_commit_success().new_component_addresses()[0];
     r.set_address("stable_pair", stable_pair);
 
-    // Seed both pairs
+    // Seed both pairs. A new pool mints one LP token per token added.
     let pair_str = r.values["pair"].clone();
     let stable_pair_str = r.values["stable_pair"].clone();
     let base_str = r.values["base_token"].clone();
-    for (p, token) in [(&pair_str, &base_str), (&pair_str, &quote_str), (&stable_pair_str, &quote_str), (&stable_pair_str, &stable_token_str)] {
-        r.run("liquidity/add_liquidity.rtm", &[("pair", p), ("token", token), ("amount", "10000")]).expect_commit_success();
+    let ((base_pool, quote_pool), _, _, _) = r.pair_info("pair");
+    let ((stable_base_pool, stable_quote_pool), _, _, _) = r.pair_info("stable_pair");
+    let seeds = [(&pair_str, &base_str, base_pool), (&pair_str, &quote_str, quote_pool),
+        (&stable_pair_str, &quote_str, stable_base_pool), (&stable_pair_str, &stable_token_str, stable_quote_pool)];
+    for (p, token, pool) in seeds {
+        let lp = encode(r.pool_unit(pool));
+        let seed = [("pair", p.as_str()), ("token", token), ("amount", "10000"), ("lp_token", &lp), ("min_lp_amount", "10000")];
+        r.run("liquidity/add_liquidity.rtm", &seed).expect_commit_success();
     }
     let ((base_pool, quote_pool), config, state, paused) = r.pair_info("pair");
     assert!(config.fee == dec!(0.01) && state.shortage == Shortage::Equilibrium && paused == PauseState::default());
@@ -211,12 +221,16 @@ fn every_template_runs_against_the_package() {
     // Selling base left quote in shortage: quote liquidity now needs base as co-liquidity, and the excess
     // co-liquidity comes back
     assert!(r.pair_info("pair").2.shortage == Shortage::QuoteShortage);
-    r.run("liquidity/add_liquidity.rtm", &[("token", &quote_str), ("amount", "100")]).expect_specific_failure(is_panic("co-liquidity required"));
+    let quote_lp_str = r.values["quote_lp_token"].clone();
+    let single_sided = [("token", quote_str.as_str()), ("amount", "100"), ("lp_token", &quote_lp_str), ("min_lp_amount", "0")];
+    r.run("liquidity/add_liquidity.rtm", &single_sided).expect_specific_failure(is_panic("co-liquidity required"));
     let base_before = r.balance(base);
-    let shortage = [("token", quote_str.as_str()), ("amount", "100"), ("counter_token", base_str.as_str()), ("co_amount", "1000")];
+    let shortage = [("token", quote_str.as_str()), ("amount", "100"), ("counter_token", base_str.as_str()), ("co_amount", "1000"),
+        ("lp_token", &quote_lp_str), ("min_lp_amount", "100"), ("min_co_change", "990")];
     r.run("liquidity/add_liquidity_in_shortage.rtm", &shortage).expect_commit_success();
     let co_spent = base_before - r.balance(base);
-    assert!(co_spent > dec!(0) && co_spent < dec!(1000), "co-liquidity spent: {}", co_spent);
+    assert!(co_spent > dec!(0) && co_spent < dec!(10), "co-liquidity spent: {}", co_spent);
+    assert!(r.balance(quote_lp) > dec!(10100), "quote LP tokens: {}", r.balance(quote_lp));
 
     // Remove some base liquidity
     let base_lp_str = r.values["base_lp_token"].clone();
@@ -277,4 +291,133 @@ fn every_template_runs_against_the_package() {
 
     let missed: Vec<_> = templates().difference(&r.run).cloned().collect();
     assert!(missed.is_empty(), "templates not covered by this test: {:?}", missed);
+}
+
+/// A `PlazaPair` of two 18-decimal tokens with the defaults for a token against USD, 10,000 of each, and quote in
+/// shortage after a sale of 1,000 base. The placeholders of `add_liquidity_in_shortage.rtm` are set for a deposit
+/// of 100 quote with up to `co_amount` base as co-liquidity; the pool's ratio needs about 11.
+struct ShortageDeposit {
+    r: Runner,
+    base: ResourceAddress,
+    quote: ResourceAddress,
+    quote_lp: ResourceAddress,
+    co_amount: Decimal,
+}
+
+impl ShortageDeposit {
+    fn new(co_amount: Decimal) -> Self {
+        let mut r = Runner::new();
+        let account = r.account;
+        let receipt = r.run("deploy/create_owner_badge.rtm", &[("badge_name", "Owner")]);
+        r.set_address("owner_badge", receipt.expect_commit_success().new_resource_addresses()[0]);
+        let package = publish_on_ledger(&mut r.ledger);
+        r.set_address("package", package);
+        let [base, quote] = [(); 2].map(|_| r.ledger.create_fungible_resource(dec!(1000000), 18, account));
+        r.set_address("base_token", base);
+        r.set_address("quote_token", quote);
+
+        let config = [("k_in", "0.1"), ("k_out", "10"), ("fee", "0.01"), ("decay_factor", "0.998"), ("initial_price", "1")];
+        let receipt = r.run("deploy/instantiate_pair.rtm", &config);
+        r.set_address("pair", receipt.expect_commit_success().new_component_addresses()[0]);
+        let ((base_pool, quote_pool), _, _, _) = r.pair_info("pair");
+        let (base_lp, quote_lp) = (r.pool_unit(base_pool), r.pool_unit(quote_pool));
+        for (token, lp) in [(base, base_lp), (quote, quote_lp)] {
+            let (token, lp) = (encode(token), encode(lp));
+            let seed = [("token", token.as_str()), ("amount", "10000"), ("lp_token", &lp), ("min_lp_amount", "10000")];
+            r.run("liquidity/add_liquidity.rtm", &seed).expect_commit_success();
+        }
+
+        let mut setup = ShortageDeposit { r, base, quote, quote_lp, co_amount };
+        setup.swap(base, quote, dec!(1000));
+        assert!(setup.r.pair_info("pair").2.shortage == Shortage::QuoteShortage);
+
+        setup.r.set_address("token", quote);
+        setup.r.set_address("counter_token", base);
+        setup.r.set_address("lp_token", quote_lp);
+        setup.r.set("amount", "100");
+        setup.r.set("co_amount", co_amount);
+        setup
+    }
+
+    fn swap(&mut self, input: ResourceAddress, output: ResourceAddress, amount: Decimal) {
+        let (input, output, amount) = (encode(input), encode(output), amount.to_string());
+        let swap = [("input_token", input.as_str()), ("amount", &amount), ("output_token", &output), ("min_output", "0")];
+        self.r.run("trade/swap.rtm", &swap).expect_commit_success();
+    }
+
+    /// Makes the deposit with the given minimums. Returns the receipt, the LP tokens received and the co-liquidity
+    /// that came back.
+    fn deposit(&mut self, min_lp_amount: Decimal, min_co_change: Decimal) -> (TransactionReceipt, Decimal, Decimal) {
+        let (lp_before, base_before) = (self.r.balance(self.quote_lp), self.r.balance(self.base));
+        let (min_lp, min_co) = (min_lp_amount.to_string(), min_co_change.to_string());
+        let receipt = self.r.run("liquidity/add_liquidity_in_shortage.rtm", &[("min_lp_amount", &min_lp), ("min_co_change", &min_co)]);
+        let lp = self.r.balance(self.quote_lp) - lp_before;
+        let co_change = self.co_amount - (base_before - self.r.balance(self.base));
+        (receipt, lp, co_change)
+    }
+
+    /// The minimums a depositor would set: 0.1% below what a deposit without minimums returns. That deposit stands in
+    /// for the preview, and leaves the pool's ratio and its reserves per LP token as they were.
+    fn minimums(&mut self) -> (Decimal, Decimal) {
+        let (receipt, lp, co_change) = self.deposit(dec!(0), dec!(0));
+        receipt.expect_commit_success();
+        assert!(lp > dec!(0) && co_change > dec!(0), "LP tokens {}, co-liquidity change {}", lp, co_change);
+        (lp * dec!(0.999), co_change * dec!(0.999))
+    }
+}
+
+/// Whether `e` is a failed `ASSERT_WORKTOP_CONTAINS` on `resource`.
+fn is_assertion_on(resource: ResourceAddress) -> impl Fn(&RuntimeError) -> bool {
+    move |e| matches!(e,
+        RuntimeError::ApplicationError(ApplicationError::WorktopError(WorktopError::AssertionFailed(
+            ResourceConstraintsError::ResourceConstraintFailed { resource_address, .. }
+        ))) if *resource_address == resource)
+}
+
+#[test]
+fn shortage_deposit_passes_its_minimums_when_the_pool_is_unchanged() {
+    let mut s = ShortageDeposit::new(dec!(12));
+    let (min_lp, min_co) = s.minimums();
+    let (receipt, lp, co_change) = s.deposit(min_lp, min_co);
+    receipt.expect_commit_success();
+    assert!(lp >= min_lp && co_change >= min_co);
+}
+
+/// Buying quote from the quote pool raises the base it holds per quote token, so the deposit needs more co-liquidity.
+#[test]
+fn shortage_deposit_aborts_after_a_purchase_of_its_token() {
+    // With ample co-liquidity, the quote added still sets the LP tokens: there are more of them, because the pool
+    // holds less quote, so only the smaller co-liquidity change shows that the pool moved
+    let mut s = ShortageDeposit::new(dec!(100));
+    let (min_lp, min_co) = s.minimums();
+    s.swap(s.base, s.quote, dec!(300));
+    let (receipt, _, _) = s.deposit(min_lp, min_co);
+    receipt.expect_specific_failure(is_assertion_on(s.base));
+    let (receipt, lp, co_change) = s.deposit(dec!(0), dec!(0));
+    receipt.expect_commit_success();
+    assert!(lp > min_lp && co_change < min_co, "LP tokens {} (minimum {}), co-liquidity change {} (minimum {})", lp, min_lp, co_change, min_co);
+
+    // With about 10% spare, the co-liquidity runs out first and sets the LP tokens, so fewer are minted
+    let mut s = ShortageDeposit::new(dec!(12));
+    let (min_lp, min_co) = s.minimums();
+    s.swap(s.base, s.quote, dec!(300));
+    let (receipt, _, _) = s.deposit(min_lp, min_co);
+    receipt.expect_specific_failure(is_assertion_on(s.quote_lp));
+    let (receipt, lp, co_change) = s.deposit(dec!(0), dec!(0));
+    receipt.expect_commit_success();
+    assert!(lp < min_lp && co_change == dec!(0), "LP tokens {} (minimum {}), co-liquidity change {}", lp, min_lp, co_change);
+}
+
+/// Selling quote to the quote pool, toward equilibrium, adds quote per LP token, so 100 quote mints fewer of them.
+#[test]
+fn shortage_deposit_aborts_after_a_sale_of_its_token() {
+    let mut s = ShortageDeposit::new(dec!(12));
+    let (min_lp, min_co) = s.minimums();
+    s.swap(s.quote, s.base, dec!(300));
+    assert!(s.r.pair_info("pair").2.shortage == Shortage::QuoteShortage);
+    let (receipt, _, _) = s.deposit(min_lp, min_co);
+    receipt.expect_specific_failure(is_assertion_on(s.quote_lp));
+    let (receipt, lp, _) = s.deposit(dec!(0), dec!(0));
+    receipt.expect_commit_success();
+    assert!(lp < min_lp, "LP tokens {} against a minimum of {}", lp, min_lp);
 }
