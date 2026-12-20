@@ -52,7 +52,6 @@ The assertions in the two deposit templates abort a deposit into a pool that cha
 execution. They don't check the price the pair trades the deposit at: compare it with the market before
 depositing, especially for an empty pool (see [Adding liquidity](../README.md#adding-liquidity)).
 | [`remove_liquidity.rtm`](liquidity/remove_liquidity.rtm) | Redeems LP tokens of either pool |
-| [`donate_to_pool.rtm`](liquidity/donate_to_pool.rtm) | Gives tokens to a stable pair pool's LPs |
 
 ### `trade/` — traders
 
@@ -76,7 +75,7 @@ depositing, especially for an empty pool (see [Adding liquidity](../README.md#ad
 | [`set_guardian.rtm`](admin/set_guardian.rtm) | owner | Makes a badge the pair's guardian |
 | [`revoke_guardian.rtm`](admin/revoke_guardian.rtm) | owner | Removes the guardian |
 | [`pause_swaps.rtm`](admin/pause_swaps.rtm) | guardian or owner | Pauses `swap` |
-| [`pause_deposits.rtm`](admin/pause_deposits.rtm) | guardian or owner | Pauses `add_liquidity` and `donate_to_pool` |
+| [`pause_deposits.rtm`](admin/pause_deposits.rtm) | guardian or owner | Pauses `add_liquidity` |
 | [`pause_all.rtm`](admin/pause_all.rtm) | guardian or owner | Emergency stop: pauses both |
 | [`unpause_swaps.rtm`](admin/unpause_swaps.rtm) | owner | Resumes `swap` |
 | [`unpause_deposits.rtm`](admin/unpause_deposits.rtm) | owner | Resumes deposits |
@@ -97,7 +96,7 @@ depositing, especially for an empty pool (see [Adding liquidity](../README.md#ad
 | `${pair}` | A `PlazaPair` or `PlazaStablePair` component |
 | `${pair_1}`, `${pair_2}` | The pairs of a multi-hop route, in order |
 | `${base_token}`, `${quote_token}` | A pair's base and quote tokens, as passed at instantiation |
-| `${token}`, `${counter_token}` | The token being added or donated, and the pair's other token |
+| `${token}`, `${counter_token}` | The token being added, and the pair's other token |
 | `${input_token}`, `${intermediate_token}`, `${output_token}` | The tokens along a swap route |
 | `${base_pool}`, `${quote_pool}` | A pair's pools (`get_pools`) |
 | `${lp_token}`, `${base_lp_token}`, `${quote_lp_token}` | LP tokens (each pool's `pool_unit` metadata) |

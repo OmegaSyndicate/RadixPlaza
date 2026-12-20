@@ -108,14 +108,10 @@ fn paused_deposits_still_allow_swaps_and_withdrawals() {
         assert_eq!(events, vec![(false, true)]);
 
         s.add_liquidity(pair, base, dec!(10)).expect_specific_failure(is_panic("Deposits are paused"));
-        // Swaps donate their fee to the pool, which must not count as a (paused) deposit
+        // Swaps pay their fee into a pool, which must not count as a (paused) deposit
         s.swap(pair, base, dec!(10)).expect_commit_success();
         s.swap(pair, quote, dec!(10)).expect_commit_success();
         s.remove_liquidity(pair, false, dec!(10)).expect_commit_success();
-        if let Kind::Stable = pair.kind {
-            s.call_with_tokens(pair, "donate_to_pool", base, dec!(1))
-                .expect_specific_failure(is_panic("Deposits are paused"));
-        }
 
         s.call(pair, &[s.owner_badge], "unpause_deposits", manifest_args!()).expect_commit_success();
         // The swaps may have left either token in shortage, which can only be added with co-liquidity
@@ -123,9 +119,6 @@ fn paused_deposits_still_allow_swaps_and_withdrawals() {
         let state: PairState = receipt.expect_commit_success().output(1);
         let token = if state.in_shortage(false) { quote } else { base };
         s.add_liquidity(pair, token, dec!(10)).expect_commit_success();
-        if let Kind::Stable = pair.kind {
-            s.call_with_tokens(pair, "donate_to_pool", base, dec!(1)).expect_commit_success();
-        }
     }
 }
 

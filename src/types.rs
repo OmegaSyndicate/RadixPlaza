@@ -100,7 +100,7 @@ pub struct PairConfig {
 pub struct PauseState {
     /// Whether `swap` is paused. `quote` keeps working, so a paused pair can still be priced.
     pub swaps: bool,
-    /// Whether deposits are paused: `add_liquidity`, and the public `donate_to_pool` of a `PlazaStablePair`.
+    /// Whether deposits are paused, i.e. `add_liquidity`.
     pub deposits: bool,
 }
 

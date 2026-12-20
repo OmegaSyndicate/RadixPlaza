@@ -239,9 +239,6 @@ fn every_template_runs_against_the_package() {
     assert!(r.balance(base) > base_before);
     assert_eq!(r.balance(base_lp), dec!(9000));
 
-    // Donate to the stable pair's quote pool
-    r.run("liquidity/donate_to_pool.rtm", &[("pair", &stable_pair_str), ("token", &stable_token_str), ("amount", "10")]).expect_commit_success();
-
     // Fee
     r.run("admin/update_fee.rtm", &[("new_fee", "0.005")]).expect_commit_success();
     assert_eq!(r.pair_info("pair").1.fee, dec!(0.005));

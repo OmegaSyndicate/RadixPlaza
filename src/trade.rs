@@ -255,9 +255,12 @@ pub fn quote_trade<R: PoolReserves>(pair: &PairView<R>, input_amount: Decimal, i
     refund_without_output(input_amount, pair.state, quote)
 }
 
-/// The state after a trade's `fee` is donated to the output token's pool: `state` is the state after the trade
+/// The state after a trade's `fee` is deposited into the output token's pool: `state` is the state after the trade
 /// itself, and `allocation` what the trade pays out of each pool, so the pool's reserves are read as they will be
 /// once the trade is applied.
+///
+/// If the output token is in shortage, the fee adds to the pool's target as well as to its actual reserves, which
+/// brings the target ratio closer to one; otherwise the state doesn't change.
 fn state_after_fee<R: PoolReserves>(
     state: PairState,
     pools: &R,
@@ -270,7 +273,12 @@ fn state_after_fee<R: PoolReserves>(
         false => allocation.quote_quote,
     };
     let actual = pools.reserves(!input_is_quote).0 - paid_out;
-    state_after_donation(state, !input_is_quote, actual, fee)
+    let mut state = state;
+    if fee > ZERO && state.in_shortage(!input_is_quote) {
+        let new_target = state.target_ratio * actual + fee;
+        state.target_ratio = new_target / (actual + fee);
+    }
+    state
 }
 
 /// Applied to the result of a quote: if the trade would take input but pay nothing out, net of the fee, it is

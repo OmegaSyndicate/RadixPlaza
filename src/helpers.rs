@@ -272,34 +272,6 @@ pub fn apply_quote(
     output_bucket
 }
 
-/// The state after `amount` tokens are donated to their own pool, whose primary reserves are `actual`. If that token is
-/// in shortage, the donation adds to the target as well as to the actual reserves, which raises the target ratio;
-/// otherwise the state doesn't change.
-pub fn state_after_donation(state: PairState, donation_is_quote: bool, actual: Decimal, amount: Decimal) -> PairState {
-    let mut state = state;
-    if amount > ZERO && state.in_shortage(donation_is_quote) {
-        let new_target = state.target_ratio * actual + amount;
-        state.target_ratio = new_target / (actual + amount);
-    }
-    state
-}
-
-/// Deposits the tokens in `donation_bucket` into `pool`, their own pool, to the benefit of its liquidity providers,
-/// and updates `state` as `state_after_donation` describes.
-///
-/// # Panics
-/// If `donation_bucket` doesn't hold `token_address`, the pool's own token.
-pub fn donate_to_own_pool(
-    state: &mut PairState,
-    pool: &mut Global<TwoResourcePool>,
-    donation_bucket: Bucket,
-    donation_is_quote: bool,
-) {
-    let actual = pool_reserves(pool).0;
-    *state = state_after_donation(*state, donation_is_quote, actual, donation_bucket.amount());
-    pool.protected_deposit(donation_bucket.as_fungible());
-}
-
 /// Returns `bucket` if it holds anything, and drops it otherwise.
 pub fn non_empty(bucket: Bucket) -> Option<Bucket> {
     match bucket.is_empty() {

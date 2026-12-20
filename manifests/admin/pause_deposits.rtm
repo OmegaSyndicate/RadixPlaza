@@ -1,5 +1,4 @@
-# Pauses deposits on ${pair}: blocks add_liquidity and, on a stable pair, donate_to_pool. remove_liquidity
-# is never paused. Allowed to the guardian and the owner; the owner presents the owner badge instead, as in
+# Pauses deposits on ${pair}: blocks add_liquidity. Swaps go on, and remove_liquidity is never paused. Allowed to the guardian and the owner; the owner presents the owner badge instead, as in
 # admin/update_fee.rtm. Pausing twice is harmless. Only the owner can unpause (admin/unpause_deposits.rtm).
 # Emits a PauseUpdatedEvent with the resulting pause state.
 #

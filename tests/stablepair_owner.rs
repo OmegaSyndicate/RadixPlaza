@@ -158,41 +158,7 @@ fn add_swap_remove_round_trip() -> Result<(), RuntimeError> {
     Ok(())
 }
 
-#[test]
-fn public_donation_lowers_target_ratio_in_shortage() -> Result<(), RuntimeError> {
-    let mut s = publish_and_setup()?;
-    let mut pair = instantiate(&mut s)?;
-    for bucket in [s.base.take(dec!(1000), &mut s.env)?, s.quote.take(dec!(1000), &mut s.env)?] {
-        let _ = pair.add_liquidity(bucket, None, &mut s.env)?;
-    }
-    let input = s.quote.take(dec!(100), &mut s.env)?;
-    let _ = pair.swap(input, &mut s.env)?;
-    let before = state(&mut s, pair).1;
-    assert!(before.shortage == Shortage::BaseShortage && before.target_ratio > dec!(1));
-
-    let donation = s.base.take(dec!(10), &mut s.env)?;
-    pair.donate_to_pool(donation, &mut s.env)?;
-    let after = state(&mut s, pair).1;
-    assert!(after.target_ratio < before.target_ratio && after.target_ratio >= dec!(1));
-    Ok(())
-}
-
 // Note: the env is not usable after a call returns an error, so every expected failure ends its test.
-
-#[test]
-fn donation_of_a_token_not_in_the_pair_is_rejected() -> Result<(), RuntimeError> {
-    let mut s = publish_and_setup()?;
-    let mut pair = instantiate(&mut s)?;
-    let foreign: Bucket = ResourceBuilder::new_fungible(OwnerRole::None)
-        .divisibility(18)
-        .mint_initial_supply(1, &mut s.env)?.into();
-    let result = pair.donate_to_pool(foreign, &mut s.env);
-    assert!(
-        matches!(result, Err(RuntimeError::ApplicationError(ApplicationError::PanicMessage(ref m))) if m.starts_with("Token not in pair")),
-        "Actual result: {:?}", result
-    );
-    Ok(())
-}
 
 #[test]
 fn update_fee_is_owner_only() -> Result<(), RuntimeError> {

@@ -28,7 +28,6 @@ mod stablepair {
         get_tokens => Free;
         get_pools => Free;
         swap => _SWAP_ROYALTY;
-        donate_to_pool => Free;
         get_pause_state => Free;
         update_fee => Free;
         pause_swaps => Free;
@@ -50,7 +49,6 @@ mod stablepair {
             get_tokens => PUBLIC;
             get_pools => PUBLIC;
             swap => PUBLIC;
-            donate_to_pool => PUBLIC;
             get_pause_state => PUBLIC;
             update_fee => restrict_to: [OWNER];
             pause_swaps => restrict_to: [guardian, OWNER];
@@ -75,7 +73,7 @@ mod stablepair {
     ///   curve at `PEG`.
     ///
     /// The rest is unchanged: base and quote liquidity are tracked in two separate pools, the fee is taken from the
-    /// output and donated back to the pool, and `quote` computes the whole trade so that `swap` only applies it.
+    /// output and paid into the output token's pool, and `quote` computes the whole trade so that `swap` only applies it.
     struct PlazaStablePair {
         /// Pool configuration details like fee and other operational parameters.
         config: PairConfig,
@@ -255,26 +253,6 @@ mod stablepair {
             );
 
             (output_bucket, non_empty(input_bucket))
-        }
-
-        /// Donates tokens to the pool of their own kind, to the benefit of its liquidity providers. If that token is
-        /// in shortage, the target ratio is updated so that the donation adds to the target as well as the actual
-        /// reserves.
-        ///
-        /// # Arguments
-        /// * `donation_bucket` - The donated tokens, base or quote.
-        ///
-        /// # Panics
-        /// * If the tokens in `donation_bucket` are neither the base nor the quote token.
-        /// * If deposits are paused.
-        pub fn donate_to_pool(&mut self, donation_bucket: Bucket) {
-            assert_deposits_open(&self.paused);
-            let is_quote = token_is_quote(donation_bucket.resource_address(), self.base_address, self.quote_address);
-            let mut pool = match is_quote {
-                true => self.quote_pool,
-                false => self.base_pool,
-            };
-            donate_to_own_pool(&mut self.state, &mut pool, donation_bucket, is_quote);
         }
 
         /// Previews a swap of `input_amount` quote (`input_is_quote`) or base tokens without executing it: the output

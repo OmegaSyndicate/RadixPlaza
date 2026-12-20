@@ -115,7 +115,7 @@ impl Setup {
     pub fn call_with_tokens(&mut self, pair: Pair, method: &str, token: ResourceAddress, amount: Decimal) -> TransactionReceipt {
         match method {
             "add_liquidity" => self.deposit(pair, token, amount, None),
-            "swap" | "donate_to_pool" | "remove_liquidity" => {
+            "swap" | "remove_liquidity" => {
                 let manifest = ManifestBuilder::new()
                     .lock_fee_from_faucet()
                     .withdraw_from_account(self.account, token, amount)

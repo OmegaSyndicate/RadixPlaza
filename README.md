@@ -12,7 +12,7 @@ treats trades which increase impermanent loss differently from trades that reduc
 - **Internal price oracle**: `PlazaPair`'s equilibrium price drifts with the market — no external feed.
 - **Built-in anti-sandwich spread**: a bid-ask spread opens after a trade away from equilibrium and
   closes gradually, minute by minute.
-- **Fees go to liquidity providers**: taken from the output and donated straight back into the pool.
+- **Fees go to liquidity providers**: taken from the output and paid straight into the output token's pool.
 
 Built against **Scrypto 1.4.0**. The design and its mathematics are described in the
 [white paper](whitepaper/whitepaper.pdf).
@@ -140,7 +140,6 @@ differences:
 | Filtered values | Reference price and outgoing spot price | Outgoing spot price only |
 | Outgoing curve anchored at | Filtered reference price | The peg |
 | Minimum `k_in` | 0.001 | 0.0001 |
-| Donations | — | Public `donate_to_pool` |
 | Extra events | — | `PairCreatedEvent` on instantiation |
 
 ## Blueprints
@@ -249,15 +248,9 @@ Admin methods, on both blueprints (see [Roles and pausing](#roles-and-pausing)):
 |---|---|---|
 | `update_fee(new_fee: Decimal)` | owner | Changes the trading fee (`0 ≤ fee < 0.1`). Emits `FeeUpdatedEvent`. |
 | `pause_swaps()` | guardian or owner | Pauses `swap`. |
-| `pause_deposits()` | guardian or owner | Pauses `add_liquidity` and `donate_to_pool`. |
+| `pause_deposits()` | guardian or owner | Pauses `add_liquidity`. |
 | `unpause_swaps()` | owner | Resumes `swap`. |
 | `unpause_deposits()` | owner | Resumes deposits. |
-
-`PlazaStablePair` only:
-
-| Method | Access | Description |
-|---|---|---|
-| `donate_to_pool(donation: Bucket)` | public | Gives tokens to the LPs of their own pool. |
 
 All other methods are public. **Adding liquidity to a pool in shortage** requires `co_liquidity`: counter
 tokens in the pool's current ratio, since the pool holds both. Adding to a complete pool is single-sided;
@@ -277,7 +270,7 @@ Both blueprints have the same two roles:
   ([`manifests/admin/set_guardian.rtm`](manifests/admin/set_guardian.rtm)) and can change or revoke it the
   same way.
 
-Swaps and deposits are paused independently. A paused `swap`, `add_liquidity` or `donate_to_pool` fails
+Swaps and deposits are paused independently. A paused `swap` or `add_liquidity` fails
 with "Swaps are paused" or "Deposits are paused". Pausing and unpausing are idempotent, and each emits a
 `PauseUpdatedEvent` with the resulting state. What stays available:
 
@@ -329,7 +322,7 @@ methods are free. Royalties accrue to the package and are claimed by its owner w
 
 - **`deploy/`**: owner and guardian badges, and instantiating either kind of pair.
 - **`liquidity/`**: adding liquidity, single-sided or with co-liquidity for a pool in shortage, with
-  minimums on what comes back; removing it, and donating to a stable pair.
+  minimums on what comes back, and removing it.
 - **`trade/`**: a swap with a minimum output, and a multi-hop swap through two pairs.
 - **`read/`**: previews of a quote and of everything about a pair.
 - **`admin/`**: the fee, the guardian, pausing, metadata and the dApp definition, royalties and handing
