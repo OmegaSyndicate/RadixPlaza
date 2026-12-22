@@ -1,3 +1,10 @@
+"""Legacy: a Python model of the p0-anchored pair, backtested against hourly prices.
+
+Kept for reference only. It models the pair as it was before the outgoing curve was anchored with a
+virtual target (with a virtual reference price instead), so its results don't apply to the current
+blueprints. The README's default configurations and the new figures come from the Rust backtest in
+`whitepaper/backtest/`, which runs the blueprints' own trade engine (`backtest.py`, `representative.py`).
+"""
 import os
 import numpy as np
 import pandas as pd

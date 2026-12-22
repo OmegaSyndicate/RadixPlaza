@@ -1,3 +1,12 @@
+"""Legacy: fits the curve parameters on ETH / BTC with the Python model in `historic.py`,
+against a constant-product pool at a 0.3% fee.
+
+Kept for reference only. `historic.py` models the pair as it was before the outgoing curve was anchored
+with a virtual target (with a virtual reference price instead), so these fits don't apply to the current
+blueprints. The README's default configurations and the new figures come from the Rust backtest in
+`whitepaper/backtest/`, which runs the blueprints' own trade engine (`backtest.py`,
+`representative.py`).
+"""
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import pandas as pd
@@ -68,7 +77,7 @@ if __name__ == "__main__":
     df = data[data['unix'] >= END_TIME].copy()
     #opt_config = Config(result.x[0], result.x[0] * 10**result.x[1], 0.01, 1-10**(-result.x[2]))
     opt_config = Config(1.75821287, 44.36427255, 0.01, 0.9998)
-    uni_config = Config(1, 1, 0.03, 0)
+    uni_config = Config(1, 1, 0.003, 0)  # constant product at a 0.3% fee
 
     tester.set_config(uni_config)
     tester.reset()
