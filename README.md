@@ -109,6 +109,20 @@ widened price. The half-life of the spread is `ln 0.5 / ln decay_factor` minutes
 `0.9`, ≈ 5.8 hours for the default `0.998`, ≈ 23 hours for `0.9995`); `decay_factor = 0` closes it after one
 minute.
 
+The refit is the steady-state estimate `p_fit = surplus / shortfall / (1 + k_in · (target_ratio − 1))`, from
+the counter tokens the pool in shortage holds and the shortfall its stored target ratio implies. That ratio
+is stored to 18 decimals, so a shortfall below that resolution is lost while its counter tokens stay in the
+pool. Three bounds keep the estimate meaningful:
+
+- **It stays within the prices the pool traded at.** `p_fit` is clamped between the stored `p0` and the spot
+  price of the last outgoing trade (`last_out_spot`). Trades at market prices always fit inside that range.
+- **It needs a real shortfall.** Below a shortfall of 10⁻⁹ of the reserves (`MIN_FIT_SHORTFALL`), or without
+  any surplus, the pair keeps its stored `p0`. One lost step of the target ratio then moves the estimate by
+  at most 10⁻⁹ of its value.
+- **It stays within 10⁻⁹ to 10⁹.** The reference price, base in quote, never leaves the range that
+  `initial_price` must be in (see [Configuration](#configuration)). The range is the same from either
+  pool's side, and keeps at least 9 significant digits in a price and in its inverse.
+
 ### Anchoring the outgoing curve
 
 The outgoing (`k_out`) curve has to pass through that filtered spot price. With the reserves and `k_out`
@@ -166,7 +180,14 @@ change with `update_fee`:
 | `fee` | Fraction of the output paid to LPs | `0 ≤ fee < 0.1` |
 | `decay_factor` | Per-minute decay of the price filter | `0 ≤ decay_factor < 1` |
 
-Both tokens must have a divisibility of at least 6, and `PlazaPair` needs an `initial_price > 0`.
+`PlazaPair` also takes an `initial_price`, base in quote, from 10⁻⁹ to 10⁹.
+
+Both tokens must have a divisibility of at least 6, and must stay movable by the pair's pools for good:
+nobody may be able to recall or freeze them, deposits and withdrawals must be open to everyone, and none
+of these rules may be changeable later (their updater roles must be `deny_all`). Instantiation fails
+otherwise ("Token can be recalled", "Token can be frozen", "Token withdrawals can be restricted", "Token
+deposits can be restricted"). The pair's accounting assumes that its pools change only through its own
+trades and deposits. Minting and burning by the issuer are allowed, and XRD qualifies.
 
 DefiPlaza's defaults:
 
@@ -459,6 +480,10 @@ docs/              Mathematical verification report
   less), the spread of a tiny round trip can fall below the truncation error of the curve math, so an
   immediate round trip occasionally returns ~10⁻¹⁵ more than it put in (growing roughly with liquidity).
   Any non-zero fee or tokens with fewer decimals remove this, and it is far below the swap royalty.
+- **Prices beyond 10⁻⁹ and 10⁹.** The reference price stops at the edge of its range. If the market moves
+  past it, the pair keeps quoting from the edge: its outgoing curve still steepens as the pool runs down,
+  but the pool sells below the market until its spot price catches up. Route such pairs through a token
+  in between.
 - **A pool's only LP can close it to new deposits.** By redeeming all but a tiny amount of their LP
   tokens and letting swap fees build up behind what is left, the only LP of a pool can make each LP token
   worth so much that any affordable deposit mints fewer than 10⁻⁹ LP tokens and is rejected. It

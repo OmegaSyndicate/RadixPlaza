@@ -443,3 +443,36 @@ fn rejects_quote_divisibility_lt_6() -> Result<(), RuntimeError> {
     })?;
     Ok(())
 }
+/// Instantiates a pair at `initial_price` in a fresh environment.
+fn instantiate_at(initial_price: Decimal) -> Result<PairState, RuntimeError> {
+    let mut result = Ok(PairState::equilibrium(Decimal::zero(), 0));
+    publish_and_setup(|mut env, package, base_bucket, quote_bucket, config| {
+        result = PlazaPair::instantiate_pair(
+            OwnerRole::None,
+            base_bucket.resource_address(&mut env)?,
+            quote_bucket.resource_address(&mut env)?,
+            config,
+            initial_price,
+            package,
+            &mut env,
+        ).and_then(|pair| pair.get_state(&mut env));
+        Ok(())
+    })?;
+    result
+}
+
+#[test]
+fn accepts_initial_prices_at_the_ends_of_the_range() -> Result<(), RuntimeError> {
+    // MIN_PRICE and MAX_PRICE, 10^-9 and 10^9
+    for price in [dec!("0.000000001"), dec!(1000000000)] {
+        assert!(instantiate_at(price)?.p0 == price, "Price error");
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_initial_prices_outside_the_range() {
+    for price in [dec!(0), dec!(-1), dec!("0.000000000999999999"), dec!("1000000000.000000000000000001")] {
+        assert_panics_with(instantiate_at(price), "Invalid price");
+    }
+}

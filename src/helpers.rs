@@ -84,13 +84,38 @@ pub fn pair_roles() -> RoleAssignmentInit {
     roles
 }
 
-/// Reads the divisibility of the base and quote tokens and asserts that both are at least 6.
-pub fn token_divisibilities(base_address: ResourceAddress, quote_address: ResourceAddress) -> (u8, u8) {
+/// Checks that the base and quote tokens can be traded by a pair (`assert_fixed_token_rules`) and that both have a
+/// divisibility of at least 6.
+///
+/// Returns their divisibilities.
+///
+/// # Panics
+/// If either token fails these checks.
+pub fn validate_tokens(base_address: ResourceAddress, quote_address: ResourceAddress) -> (u8, u8) {
+    assert_fixed_token_rules(base_address);
+    assert_fixed_token_rules(quote_address);
     let base_divisibility = ResourceManager::from(base_address).resource_type().divisibility().unwrap();
     let quote_divisibility = ResourceManager::from(quote_address).resource_type().divisibility().unwrap();
     assert!(base_divisibility >= 6, "Bad base divisibility");
     assert!(quote_divisibility >= 6, "Bad quote divisibility");
     (base_divisibility, quote_divisibility)
+}
+
+/// Asserts that nobody can ever take tokens of `address` out of the pools, lock them there, or stop the pools from
+/// moving them: the token can't be recalled or frozen, deposits and withdrawals are open to everyone, and none of
+/// these rules can be changed later.
+///
+/// The pair's accounting assumes that its pools only change through its own deposits and withdrawals. Its reference
+/// price, for instance, is refitted from the counter tokens a pool in shortage holds.
+fn assert_fixed_token_rules(address: ResourceAddress) {
+    let manager = ResourceManager::from(address);
+    let is = |role: &str, rule: AccessRule| manager.get_role(role) == Some(rule);
+    let fixed = |role: &str| is(role, rule!(deny_all));
+
+    assert!(fixed(RECALLER_ROLE) && fixed(RECALLER_UPDATER_ROLE), "Token can be recalled");
+    assert!(fixed(FREEZER_ROLE) && fixed(FREEZER_UPDATER_ROLE), "Token can be frozen");
+    assert!(is(WITHDRAWER_ROLE, rule!(allow_all)) && fixed(WITHDRAWER_UPDATER_ROLE), "Token withdrawals can be restricted");
+    assert!(is(DEPOSITOR_ROLE, rule!(allow_all)) && fixed(DEPOSITOR_UPDATER_ROLE), "Token deposits can be restricted");
 }
 
 /// Creates the base and quote pools of a pair, managed by the pair component at `component_address`, and hands their

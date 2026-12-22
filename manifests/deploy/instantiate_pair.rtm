@@ -4,15 +4,17 @@
 # Updatable when instantiating from a manifest: Fixed would have to be locked inside the blueprint, where
 # the manifest's proofs are not visible. The badge does not have to be presented.
 #
-# Both tokens need a divisibility of at least 6. The new pair has no liquidity: seed it with
-# liquidity/add_liquidity.rtm, once for each token. Its address is in the receipt (new entities).
+# Both tokens need a divisibility of at least 6, and must not be recallable, freezable, or have deposit or
+# withdrawal rules that are restricted or can be changed (see the README's Configuration). The new pair has
+# no liquidity: seed it with liquidity/add_liquidity.rtm, once for each token. Its address is in the
+# receipt (new entities).
 #
 # Placeholders: ${package}, ${owner_badge}, ${base_token}, ${quote_token}, ${k_in}, ${k_out}, ${fee},
 #   ${decay_factor}, ${initial_price}
 #   k_in >= 0.001, k_out > k_in, 0 <= fee < 0.1, 0 <= decay_factor < 1. DefiPlaza's defaults: k_in 0.1,
 #   k_out 10 for a token against USD; k_in 0.25, k_out 2.5 for correlated tokens (e.g. ETH / BTC); for both,
 #   fee 0.01 and decay_factor 0.998 (a price filter of about 8 hours). initial_price is the price of one
-#   base token in quote tokens.
+#   base token in quote tokens, from 0.000000001 to 1000000000.
 
 CALL_FUNCTION
     Address("${package}")

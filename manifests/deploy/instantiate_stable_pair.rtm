@@ -5,9 +5,10 @@
 # Updatable when instantiating from a manifest: Fixed would have to be locked inside the blueprint, where
 # the manifest's proofs are not visible. The badge does not have to be presented.
 #
-# Both tokens need a divisibility of at least 6. The new pair has no liquidity: seed it with
-# liquidity/add_liquidity.rtm, once for each token. Its address is in the receipt (new entities), and it
-# emits a PairCreatedEvent.
+# Both tokens need a divisibility of at least 6, and must not be recallable, freezable, or have deposit or
+# withdrawal rules that are restricted or can be changed (see the README's Configuration). The new pair has
+# no liquidity: seed it with liquidity/add_liquidity.rtm, once for each token. Its address is in the
+# receipt (new entities), and it emits a PairCreatedEvent.
 #
 # Placeholders: ${package}, ${owner_badge}, ${base_token}, ${quote_token}, ${k_in}, ${k_out}, ${fee},
 #   ${decay_factor}

@@ -80,6 +80,10 @@ impl<R: PoolReserves> PairView<'_, R> {
     /// * the estimate is clamped to the prices the pool actually traded at since it left equilibrium, from the
     ///   stored reference price up to the last outgoing spot price. Honest trades always fit inside it.
     ///
+    /// Without surplus there is nothing to fit, and the stored price is kept. Both prices are kept within
+    /// `MIN_PRICE..=MAX_PRICE` (`in_price_range`), as is the initial price, so the stored reference price never leaves
+    /// that range.
+    ///
     /// `p_ref` blends the stored reference price toward `p_fit` by `factor`, the weight of the old value.
     fn reference_prices(&self, is_quote: bool, factor: Decimal) -> (Decimal, Decimal) {
         let state = &self.state;
@@ -90,16 +94,24 @@ impl<R: PoolReserves> PairView<'_, R> {
                 let (actual, surplus) = self.pools.reserves(is_quote);
                 let shortfall = state.target_ratio * actual - actual;
                 let last_spot = oriented(state.last_out_spot, is_quote);
-                let p_fit = match shortfall > ZERO && state.target_ratio - ONE > MIN_FIT_SHORTFALL {
+                let fits = shortfall > ZERO && surplus > ZERO && state.target_ratio - ONE > MIN_FIT_SHORTFALL;
+                let p_fit = match fits {
                     true => calc_p0_from_curve(shortfall, surplus, state.target_ratio, self.config.k_in)
                         .min(last_spot)
                         .max(stored),
                     false => stored,
                 };
-                (factor * stored + (ONE - factor) * p_fit, p_fit)
+                let p_fit = in_price_range(p_fit);
+                (in_price_range(factor * stored + (ONE - factor) * p_fit), p_fit)
             }
         }
     }
+}
+
+/// `price` clamped to `MIN_PRICE..=MAX_PRICE`. The range is the same in either orientation (`MIN_PRICE` is the
+/// inverse of `MAX_PRICE`), and keeps at least 9 significant digits in a price and in its inverse.
+fn in_price_range(price: Decimal) -> Decimal {
+    price.max(MIN_PRICE).min(MAX_PRICE)
 }
 
 /// A price as the pool of the quote (`is_quote`) or base token sees it: the state keeps prices base in quote, which
@@ -129,6 +141,9 @@ pub fn oriented(price: Decimal, is_quote: bool) -> Decimal {
 ///   after crossing equilibrium.
 /// * Without liquidity in the outgoing direction the input is only partly traded, and the pair is reset to
 ///   equilibrium.
+/// * A pool in shortage that holds counter tokens but none of its own has no incoming curve to trade on, so a trade
+///   into it is refunded in full. Trading can't empty a pool's own reserve while it holds counter tokens, and the
+///   pair only accepts tokens that can't be taken out of its pools (`validate_tokens`).
 ///
 /// Only whole units of the input token are traded: an `input_amount` finer than its divisibility, which no bucket
 /// can hold but this public preview accepts, is rounded down and the excess is part of the remainder. Amounts
@@ -164,6 +179,9 @@ pub fn quote_trade<R: PoolReserves>(pair: &PairView<R>, input_amount: Decimal, i
     let (mut incoming_in, mut incoming_out) = (ZERO, ZERO);
     if input_in_shortage {
         let (actual, surplus) = pair.pools.reserves(input_is_quote);
+        if actual == ZERO && surplus > ZERO {
+            return no_trade(input_amount, pair.state);
+        }
         let target = match actual > ZERO {
             true => calc_target_ratio(p_ref, actual, surplus, config.k_in) * actual,
             false => ZERO,

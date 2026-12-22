@@ -109,7 +109,7 @@ mod stablepair {
         /// # Panics
         ///
         /// This function will panic if the configuration is out of range, or if either token has a divisibility
-        /// below 6.
+        /// below 6 or can be recalled, frozen, or have its deposits or withdrawals restricted (`validate_tokens`).
         ///
         /// # Events
         ///
@@ -126,7 +126,7 @@ mod stablepair {
             let (address_reservation, component_address) =
                 Runtime::allocate_component_address(PlazaStablePair::blueprint_id());
 
-            let (base_divisibility, quote_divisibility) = token_divisibilities(base_address, quote_address);
+            let (base_divisibility, quote_divisibility) = validate_tokens(base_address, quote_address);
             let (base_pool, quote_pool) = create_pools(component_address, base_address, quote_address, &owner_role);
 
             Runtime::emit_event(PairCreatedEvent{base_address, quote_address, config});

@@ -93,12 +93,14 @@ mod plazapair {
         /// * `base_address` - The base token.
         /// * `quote_address` - The quote token.
         /// * `config` - A `PairConfig` instance containing the configuration for the PlazaPair.
-        /// * `initial_price` - The initial price of the currency pair, base in quote.
+        /// * `initial_price` - The initial price of the currency pair, base in quote, from `MIN_PRICE` (10⁻⁹) to
+        ///   `MAX_PRICE` (10⁹).
         ///
         /// # Panics
         ///
-        /// This function will panic if constraints on the parameters are not met (such as the token divisibilities,
-        /// the curve exponents, the fee, the decay factor or a non-positive initial price).
+        /// This function will panic if constraints on the parameters are not met: the curve exponents, the fee, the
+        /// decay factor, an initial price outside `MIN_PRICE..=MAX_PRICE`, or tokens with a divisibility below 6 or
+        /// that can be recalled, frozen, or have their deposits or withdrawals restricted (`validate_tokens`).
         ///
         /// # Returns
         ///
@@ -111,13 +113,13 @@ mod plazapair {
             initial_price: Decimal,
         ) -> Global<PlazaPair> {
             validate_config(&config, MIN_K_IN);
-            assert!(initial_price > ZERO, "Invalid price");
+            assert!(initial_price >= MIN_PRICE && initial_price <= MAX_PRICE, "Invalid price");
 
             // Reserve the address, whose global caller badge will manage the pools
             let (address_reservation, component_address) =
                 Runtime::allocate_component_address(PlazaPair::blueprint_id());
 
-            let (base_divisibility, quote_divisibility) = token_divisibilities(base_address, quote_address);
+            let (base_divisibility, quote_divisibility) = validate_tokens(base_address, quote_address);
             let (base_pool, quote_pool) = create_pools(component_address, base_address, quote_address, &owner_role);
 
             // Instantiate a PlazaPair component
